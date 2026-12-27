@@ -63,10 +63,15 @@ function condition(s) {
   if (['stuck', 'blocked'].includes(s.state)) return { text: HEALTH[s.state], tone: 'warn' };
   return used(s) >= 100 ? { text: 'Context full', tone: 'crit' } : null;
 }
-const running = s => (['working', 'stuck'].includes(s.state) ? 'Working' : s.state === 'benched' ? 'Benched' : 'Idle');
+const running = s => (s.working ? 'Working' : s.state === 'benched' ? 'Benched' : 'Idle');
+/** An agent's state in words, for screen readers: "Working, Blocked" when it is both. */
+const spoken = s => [s.working && 'Working', condition(s)?.text].filter(Boolean).join(', ') || running(s);
+/** The stop sign of a blocked agent, 14 by 14. */
+const STOP_SIGN = '<path class="stop-sign" d="M4.1 0h5.8L14 4.1v5.8L9.9 14H4.1L0 9.9V4.1z"/><path class="stop-bar" d="M3 5.6h8v2.8H3z"/>';
 const pills = s => {
   const c = condition(s);
-  return `<span class="pill ${running(s) === 'Working' ? 'info' : 'neutral'}">${running(s)}</span>${c ? `<span class="pill ${c.tone}"><span class="dot ${c.tone}"></span>${c.text}</span>` : s.state === 'benched' ? '' : '<span class="pill ok">Healthy</span>'}`;
+  const mark = s.blocked ? `<svg class="stop-icon" viewBox="0 0 14 14" aria-hidden="true">${STOP_SIGN}</svg>` : `<span class="dot ${c?.tone}"></span>`;
+  return `<span class="pill ${s.working ? 'info' : 'neutral'}">${running(s)}</span>${c ? `<span class="pill ${c.tone}">${mark}${c.text}</span>` : s.state === 'benched' ? '' : '<span class="pill ok">Healthy</span>'}`;
 };
 const bar = pct => `<div class="bar-track"><div class="bar-fill" data-width="${Math.min(pct * 0.88, 100)}" data-color="${pct >= 100 ? '#ef4444' : pct >= 80 ? '#f59e0b' : '#6366f1'}"></div><div class="bar-cap" title="The limit"></div></div>`;
 const face = (s, cls) => (picture(s.avatar) ? `<div class="${cls}" data-picture="${h(s.avatar)}"></div>` : `<div class="${cls}" data-color="${colorOf(s.role)}" aria-hidden="true">${h(initials(s.name))}</div>`);
@@ -91,7 +96,7 @@ function drawTriage() {
 
 function card(s, near, now) {
   const pct = used(s), last = view.list.find(m => m.to === s.id), out = view.list.find(m => m.from === s.id), c = condition(s);
-  return `<article class="card${s.id === selected ? ' selected' : ''}${near.has(s.id) || c ? '' : ' dim'}${c?.tone === 'crit' ? ' is-crit' : ''}${running(s) === 'Working' ? ' is-working' : ''}" role="button" tabindex="0" data-agent="${h(s.id)}" data-focus="card-${h(s.id)}" aria-pressed="${s.id === selected}" aria-label="${h(`${s.name}, ${s.role}, ${c?.text || running(s)}, ${pct}% of context used`)}">
+  return `<article class="card${s.id === selected ? ' selected' : ''}${near.has(s.id) || c || s.working ? '' : ' dim'}${c?.tone === 'crit' ? ' is-crit' : ''}${s.working ? ' is-working' : ''}${s.blocked ? ' is-blocked' : ''}" role="button" tabindex="0" data-agent="${h(s.id)}" data-focus="card-${h(s.id)}" aria-pressed="${s.id === selected}" aria-label="${h(`${s.name}, ${s.role}, ${spoken(s)}, ${pct}% of context used`)}">
     <div class="card-top"><div class="card-id">${face(s, 'avatar')}<div><div class="card-name">${h(s.name)}</div><div class="card-role">${h(s.role)} · ${h(modelOf(s))}</div></div></div></div>
     <div class="card-badges">${pills(s)}<span class="age">${s.lastAt ? h(ago(s.lastAt, now)) : ''}</span>${s.ticket ? `<span class="pill neutral mono" title="${h(s.ticket)}">${h(s.ticket.slice(0, 16))}${s.ticket.length > 16 ? '…' : ''}</span>` : ''}</div>
     <p class="card-snippet">${h(last ? last.text : 'No hand-offs yet.')}</p>
@@ -103,7 +108,7 @@ function drawBoard(now) {
   // Agents the selected one is trading work with stay bright; the rest step back.
   const near = new Set([selected, ...view.links.filter(l => l.from === selected || l.to === selected).flatMap(l => [l.from, l.to])]);
   put($('show-chips'), chips('show', [['active', 'Active today'], ['all', 'Everyone']]));
-  $('tally').textContent = `${view.all.filter(s => running(s) === 'Working').length} working, ${view.all.filter(s => s.state === 'idle').length} idle`;
+  $('tally').textContent = `${view.all.filter(s => s.working).length} working, ${view.all.filter(s => s.state === 'idle').length} idle`;
   put($('board'), COLUMNS.map(col => {
     const list = view.shown.filter(s => s.column === col.id);
     return `<div class="lane"><h2 class="lane-head"><span>${col.name}</span><span class="lane-count">${list.length}</span></h2>${list.map(s => card(s, near, now)).join('') || '<p class="lane-empty">Nobody active</p>'}</div>`;
@@ -126,11 +131,16 @@ function drawTopology() {
     ${L.columns.map(c => `<text class="t-col" x="${c.x}" y="26">${c.name}</text>`).join('')}<g id="edges">${edges.map(e => e.html).join('')}</g>
     ${L.nodes.map(n => {
       const x = n.x - SIZE.w / 2, y = n.y - SIZE.h / 2, you = n.state === 'you', c = you ? null : condition(n);
-      const cls = `t-node${near.has(n.id) || c ? '' : ' dim'}${n.id === selected ? ' selected' : ''}${c?.tone === 'crit' ? ' crit' : ''}`;
+      const cls = `t-node${near.has(n.id) || c || n.working ? '' : ' dim'}${n.id === selected ? ' selected' : ''}${c?.tone === 'crit' ? ' crit' : ''}${n.working ? ' working' : ''}${n.blocked ? ' blocked' : ''}`;
       const name = n.name.length > 16 ? `${n.name.slice(0, 15)}…` : n.name;
-      return `<g class="${cls}" ${you ? '' : `role="button" tabindex="0" data-agent="${h(n.id)}" data-focus="node-${h(n.id)}"`} aria-label="${h(you ? 'You' : `${n.name}, ${n.role}, ${c?.text || running(n)}`)}"><rect x="${x}" y="${y}" width="${SIZE.w}" height="${SIZE.h}" rx="11"/>
-        <circle cx="${x + 16}" cy="${n.y - 9}" r="4" fill="${you ? '#eef1f6' : c ? (c.tone === 'crit' ? '#ef4444' : '#f59e0b') : running(n) === 'Working' ? '#38bdf8' : '#22c55e'}"/>
-        <text class="t-name" x="${x + 27}" y="${n.y - 4}">${h(name)}</text><text class="t-sub" x="${x + 14}" y="${n.y + 16}">${you ? 'Requests, answers' : h(`${c?.text || running(n)} · ${used(n)}%`)}</text></g>`;
+      const box = (kind, gap) => `<rect class="${kind}" x="${x - gap}" y="${y - gap}" width="${SIZE.w + gap * 2}" height="${SIZE.h + gap * 2}" rx="${11 + gap}"/>`;
+      // Working with something wrong takes two lines: both words and the percentage do not fit on one.
+      const says = you ? ['Requests, answers'] : [...(n.working && c ? ['Working'] : []), `${c?.text || running(n)} · ${used(n)}%`];
+      const top = says.length > 1 ? n.y - 11 : n.y - 4;
+      return `<g class="${cls}" ${you ? '' : `role="button" tabindex="0" data-agent="${h(n.id)}" data-focus="node-${h(n.id)}"`} aria-label="${h(you ? 'You' : `${n.name}, ${n.role}, ${spoken(n)}`)}">${box('t-box', 0)}${n.id === selected ? box('t-ring', 4.5) : ''}${you ? '' : box('t-focus', 9)}
+        ${n.blocked ? `<rect class="t-bar" x="${x + 3}" y="${y + 9}" width="4.5" height="${SIZE.h - 18}" rx="2"/><g transform="translate(${x + 10} ${top - 12})">${STOP_SIGN}</g>`
+          : `<circle cx="${x + 16}" cy="${top - 5}" r="4" fill="${you ? '#eef1f6' : c ? (c.tone === 'crit' ? '#ef4444' : '#f59e0b') : n.working ? '#38bdf8' : '#22c55e'}"/>`}
+        <text class="t-name" x="${x + 27}" y="${top}">${h(name)}</text>${says.map((t, i) => `<text class="t-sub" x="${x + 14}" y="${says.length > 1 ? n.y + 6 + i * 15 : n.y + 16}">${h(t)}</text>`).join('')}</g>`;
     }).join('')}</svg>`);
 }
 
@@ -262,14 +272,14 @@ const others = s => view.all.filter(o => o.id !== s.id && o.on && o.state !== 'd
 const DO = {
   async start(s) { await talk(`Start ${s.name}`, s, 'start', [A.ensure(s.id), A.message(s.id, A.RESUME)]); },
   async stop(s) {
-    if (!s.session || !['working', 'stuck'].includes(s.state)) return say(`${s.name} is not working on anything right now.`);
+    if (!s.session || !s.working) return say(`${s.name} is not working on anything right now.`);
     const a = await ask({ title: `Stop ${s.name}?`, text: 'This ends the turn it is on. Unsaved work in that turn may be lost, and a ticket waiting on it will be blocked.', actions: [{ id: 'stop', label: 'Stop it now', tone: 'stop' }] });
     if (a) await run(`Stop ${s.name}`, s.id, 'stop', [A.stop(s.session)]);
   },
   async message(s) {
-    const live = s.lane === 'opencode' && s.state === 'working';
+    const live = s.lane === 'opencode' && s.working;
     const a = await ask({ title: `Message ${s.name}`, fields: [{ id: 'text', label: 'Message', required: true, rows: 5 }],
-      actions: [{ id: 'queue', label: s.state === 'working' ? 'Send after this turn' : 'Send', tone: 'go' }, ...(live ? [{ id: 'now', label: 'Send into this turn' }] : [])] });
+      actions: [{ id: 'queue', label: s.working ? 'Send after this turn' : 'Send', tone: 'go' }, ...(live ? [{ id: 'now', label: 'Send into this turn' }] : [])] });
     if (a) await talk(`Message ${s.name}`, s, 'message', [A.message(s.id, a.values.text, { now: a.action === 'now' })]);
   },
   async help(s) {
@@ -311,7 +321,7 @@ const DO = {
     await run(`${s.name} to ${model}, from now on`, s.id, 'model', [A.savedModel(s.id, p.body.data.version, model)]);
   },
   async clear(s) {
-    const a = await ask({ title: `Clear ${s.name}'s context?`, text: `Its next message starts a fresh session${s.state === 'working' ? ', once this turn ends' : ''}. The old conversation is kept, but it will not remember it.`, actions: [{ id: 'clear', label: 'Clear it', tone: 'stop' }] });
+    const a = await ask({ title: `Clear ${s.name}'s context?`, text: `Its next message starts a fresh session${s.working ? ', once this turn ends' : ''}. The old conversation is kept, but it will not remember it.`, actions: [{ id: 'clear', label: 'Clear it', tone: 'stop' }] });
     if (!a) return;
     const r = await run(`Clear ${s.name}`, s.id, 'clear', [A.clear(s.id)]);
     if (r?.ok && !r.sample) answer(s.id, r.body.cleared ? 'Cleared. Its next message starts fresh.' : r.body.pending ? 'It is busy. It will be cleared when this turn ends.' : `Not cleared: ${r.body.reason || 'already fresh'}.`);
