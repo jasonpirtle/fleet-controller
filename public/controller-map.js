@@ -27,9 +27,12 @@ export function ago(at, now) {
 }
 export const compact = n => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n ?? 0));
 
+/** A role counts only when fleet-api says so: a missing flag is not "enabled". */
+const isOn = r => r.enabled === true;
+
 /** The role that places an agent: its first enabled role with a column of its own, else its first role. Fully benched, it keeps its place. */
 export function mainRole(agent) {
-  const all = agent.roles || [], enabled = all.filter(r => r.enabled !== false);
+  const all = agent.roles || [], enabled = all.filter(isOn);
   const on = (enabled.length ? enabled : all).map(r => r.role);
   return on.find(r => columnOf(r) !== 'support') || on[0] || agent.agent;
 }
@@ -49,14 +52,14 @@ export function stations({ agents = [], context = [], usage = [], drivers = [], 
     const row = rows.find(c => !c.idle) || rows.sort((x, y) => ms(y.last_at) - ms(x.last_at))[0] || null;
     const role = mainRole(a);
     const lastAt = row?.last_at ? ms(row.last_at) : 0;
-    const benched = (a.roles || []).length > 0 && a.roles.every(r => r.enabled === false);
+    const benched = (a.roles || []).length > 0 && !a.roles.some(isOn);
     const state = a.lane_up === false ? 'down'
       : failed.has(a.agent) ? 'failed'
       : blockedOn.has(a.agent) ? 'blocked'
       : row && !row.idle ? (lastAt && now - lastAt > STUCK_MS ? 'stuck' : 'working')
       : benched ? 'benched' : 'idle';
     return {
-      id: a.agent, name: a.agent, role, on: !benched, roles: (a.roles || []).map(r => ({ role: r.role, on: r.enabled !== false })), column: columnOf(role), state,
+      id: a.agent, name: a.agent, role, on: !benched, roles: (a.roles || []).map(r => ({ role: r.role, on: isOn(r) })), column: columnOf(role), state,
       model: a.model || 'unknown model', lane: row?.lane || a.lane || '', avatar: a.avatar || null,
       session: row?.session_id || null, tokens: row?.tokens ?? 0, limit: row?.limit || 150_000,
       today: today.get(a.agent) ?? null, lastAt, ticket: blockedOn.get(a.agent)?.id || row?.last_ticket || null,

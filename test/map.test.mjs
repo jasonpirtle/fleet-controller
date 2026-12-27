@@ -65,3 +65,10 @@ test('a benched agent keeps its role, so it can be brought back', () => {
   const part = of([{ role: 'pt', enabled: false }, { role: 'be', enabled: true }]);
   assert.deepEqual([part.role, part.on, part.roles], ['be', true, [{ role: 'pt', on: false }, { role: 'be', on: true }]]);
 });
+
+test('a role counts as on only when enabled is true', () => {
+  const of = roles => stations({ agents: [{ agent: 'a', roles }] }, now)[0];
+  const unset = of([{ role: 'qa' }]);
+  assert.deepEqual([unset.role, unset.on, unset.state, unset.roles], ['qa', false, 'benched', [{ role: 'qa', on: false }]]);
+  assert.equal(of([{ role: 'be' }, { role: 'qa', enabled: true }]).role, 'qa');
+});
