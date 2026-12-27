@@ -69,3 +69,11 @@ test('every proxied route has a contract, and it catches drift', () => {
   assert.deepEqual(problems('/drivers', 200, { data: [{ name: 'a' }] }), ['missing field: sessions']);
   assert.deepEqual(problems('/drivers', 200, []), ['data is not a list']);
 });
+
+test('a profile write can set the model and nothing else', async t => {
+  const { base, seen } = await start(t);
+  const patch = set => fetch(`${base}/api/agents/a/profile`, { method: 'PATCH', headers: { origin: base, 'content-type': 'application/json' }, body: JSON.stringify({ version: 'v', set }) }).then(r => r.status);
+  for (const bad of [{ model: 'x/y', roles: [] }, { roles: [] }, {}, null, ['model'], 'model', { model: {} }]) assert.equal(await patch(bad), 400, JSON.stringify(bad));
+  assert.deepEqual(seen, []);
+  assert.equal(await patch({ model: 'x/y' }), 200);
+});

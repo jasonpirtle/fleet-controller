@@ -12,6 +12,9 @@ export const CONTRACT = {
   '/drivers': ['name', 'sessions'],
   '/permissions': ['id', 'title'],
   '/tickets': ['id', 'request', 'state', 'hops'],
+  '/models': ['id', 'providerID'],
+  '/workspaces': ['name', 'exists', 'git'],
+  '/roles': ['version', 'data'],
   '/handshakes?limit=200': ['msg_id', 'sender', 'recipient', 'topic', 'state', 'created_at'],
 };
 
@@ -20,8 +23,9 @@ export function problems(route, status, body) {
   const keys = CONTRACT[route];
   if (!keys) return ['no contract written for this route'];
   if (status !== 200) return [`HTTP ${status}`];
-  if (route !== '/health' && !Array.isArray(body?.data)) return ['data is not a list'];
-  const rows = route === '/health' ? [body ?? {}] : body.data;
+  const single = ['/health', '/roles'].includes(route);
+  if (!single && !Array.isArray(body?.data)) return ['data is not a list'];
+  const rows = single ? [body ?? {}] : body.data;
   return [...new Set(rows.flatMap(row => keys.filter(k => !(k in row))))].map(k => `missing field: ${k}`);
 }
 

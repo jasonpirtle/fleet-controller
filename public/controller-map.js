@@ -27,9 +27,13 @@ export function ago(at, now) {
 }
 export const compact = n => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n ?? 0));
 
-/** The role that places an agent: its first enabled role with a column of its own, else its first role. */
+/** A role counts only when fleet-api says so: a missing flag is not "enabled". */
+const isOn = r => r.enabled === true;
+
+/** The role that places an agent: its first enabled role with a column of its own, else its first role. Fully benched, it keeps its place. */
 export function mainRole(agent) {
-  const on = (agent.roles || []).filter(r => r.enabled !== false).map(r => r.role);
+  const all = agent.roles || [], enabled = all.filter(isOn);
+  const on = (enabled.length ? enabled : all).map(r => r.role);
   return on.find(r => columnOf(r) !== 'support') || on[0] || agent.agent;
 }
 
@@ -48,14 +52,14 @@ export function stations({ agents = [], context = [], usage = [], drivers = [], 
     const row = rows.find(c => !c.idle) || rows.sort((x, y) => ms(y.last_at) - ms(x.last_at))[0] || null;
     const role = mainRole(a);
     const lastAt = row?.last_at ? ms(row.last_at) : 0;
-    const benched = (a.roles || []).length > 0 && a.roles.every(r => r.enabled === false);
+    const benched = (a.roles || []).length > 0 && !a.roles.some(isOn);
     const state = a.lane_up === false ? 'down'
       : failed.has(a.agent) ? 'failed'
       : blockedOn.has(a.agent) ? 'blocked'
       : row && !row.idle ? (lastAt && now - lastAt > STUCK_MS ? 'stuck' : 'working')
       : benched ? 'benched' : 'idle';
     return {
-      id: a.agent, name: a.agent, role, column: columnOf(role), state,
+      id: a.agent, name: a.agent, role, on: !benched, hasRole: (a.roles || []).length > 0, column: columnOf(role), state,
       model: a.model || 'unknown model', lane: row?.lane || a.lane || '', avatar: a.avatar || null,
       session: row?.session_id || null, tokens: row?.tokens ?? 0, limit: row?.limit || 150_000,
       today: today.get(a.agent) ?? null, lastAt, ticket: blockedOn.get(a.agent)?.id || row?.last_ticket || null,
@@ -100,7 +104,7 @@ export function needs({ permissions = [], tickets = [], handshakes = [] }) {
     ...permissions.map(p => ({ id: p.id, kind: 'Approval', agent: null, text: p.title || p.id, action: 'Review' })),
     ...tickets.filter(t => t.state === 'blocked').map(t => ({ id: t.id, kind: 'Blocked', agent: t.hops?.at(-1)?.agent || null, text: firstLine(t.error || t.request), action: 'Unblock' })),
     ...handshakes.filter(m => m.recipient === HUMAN && !['acked', 'dead'].includes(m.state)).map(m => ({ id: m.msg_id, kind: 'Question', agent: m.sender, text: firstLine(m.topic), action: 'Answer' })),
-    ...handshakes.filter(m => m.state === 'dead').map(m => ({ id: m.msg_id, kind: 'Undelivered', agent: m.recipient, text: firstLine(m.topic), action: 'Resend' })),
+    ...handshakes.filter(m => m.state === 'dead').map(m => ({ id: m.msg_id, kind: 'Undelivered', agent: m.recipient, text: firstLine(m.topic), action: 'Follow up' })),
   ];
 }
 
@@ -110,7 +114,7 @@ export function active(list, links, now) {
   return list.filter(s => seen.has(s.id) || s.state === 'working' || isTrouble(s.state) || (s.lastAt && now - s.lastAt < DAY_MS));
 }
 
-export const SIZE = { width: 1000, r: 40, top: 128, row: 150 };
+export const SIZE = { width: 1000, w: 152, h: 58, top: 40, row: 92 };
 /** Fixed places for a set of stations. The person sits above Plan, where requests start. */
 export function layout(list, { person = true, minHeight = 0 } = {}) {
   const cols = COLUMNS.map(c => ({ ...c, items: list.filter(s => s.column === c.id) }));
@@ -123,19 +127,19 @@ export function layout(list, { person = true, minHeight = 0 } = {}) {
   used.forEach((c, i) => {
     c.x = step * (i + 0.5);
     const free = (height - SIZE.top) / c.items.length;
-    c.items.forEach((s, j) => nodes.push({ ...s, x: c.x, y: SIZE.top - 48 + free * (j + 0.5) }));
+    c.items.forEach((s, j) => nodes.push({ ...s, x: c.x, y: SIZE.top + free * (j + 0.5) }));
   });
   return { nodes, columns: used.map(({ id, name, x }) => ({ id, name, x })), width: SIZE.width, height };
 }
 
-/** How much of a curve runs through stations it does not belong to (their names included). */
+/** How much of a curve runs through stations it does not belong to (their edges included). */
 function crossings(a, b, cx, cy, { others, height, taken }) {
   // Two lines bent through the same point would lie on top of each other.
   let hits = taken.some(c => Math.hypot(c.x - cx, c.y - cy) < 45) ? 12 : 0;
   for (let t = 0.04; t < 1; t += 0.04) {
     const x = (1 - t) ** 2 * a.x + 2 * t * (1 - t) * cx + t * t * b.x, y = (1 - t) ** 2 * a.y + 2 * t * (1 - t) * cy + t * t * b.y;
-    if (y < 56 || y > height - 12 || x < 12 || x > SIZE.width - 12) hits += 3; // over the column names, or off the map
-    for (const o of others) if (Math.abs(x - o.x) < SIZE.r + 18 && y > o.y - SIZE.r - 18 && y < o.y + SIZE.r + 56) hits += 1;
+    if (y < 34 || y > height - 12 || x < 12 || x > SIZE.width - 12) hits += 3; // over the column names, or off the map
+    for (const o of others) if (Math.abs(x - o.x) < SIZE.w / 2 + 6 && Math.abs(y - o.y) < SIZE.h / 2 + 6) hits += 1;
   }
   return hits;
 }
@@ -150,9 +154,8 @@ export function curve(a, b, kind = 'ticket', { others = [], height = Infinity, t
   });
   const { x: cx, y: cy } = tries.reduce((best, c) => (c.hits < best.hits ? c : best));
   taken.push({ x: cx, y: cy });
-  const rim = (p, gap) => { const vx = cx - p.x, vy = cy - p.y, v = Math.hypot(vx, vy) || 1; return [p.x + vx / v * gap, p.y + vy / v * gap]; };
-  const [x1, y1] = rim(a, SIZE.r + 10), [x2, y2] = rim(b, SIZE.r + 16);
+  const rim = (p, gap) => { const vx = cx - p.x, vy = cy - p.y, v = Math.hypot(vx, vy) || 1; const edge = Math.min(SIZE.w / 2 / Math.abs(vx / v || 1e-9), SIZE.h / 2 / Math.abs(vy / v || 1e-9)) + gap; return [p.x + vx / v * edge, p.y + vy / v * edge]; };
+  const [x1, y1] = rim(a, 2), [x2, y2] = rim(b, 4);
   const n = v => Math.round(v * 10) / 10;
-  const angle = Math.atan2(y2 - cy, x2 - cx) * 180 / Math.PI;
-  return { d: `M${n(x1)} ${n(y1)}Q${n(cx)} ${n(cy)} ${n(x2)} ${n(y2)}`, tip: `translate(${n(x2)} ${n(y2)}) rotate(${n(angle)})` };
+  return { d: `M${n(x1)} ${n(y1)}Q${n(cx)} ${n(cy)} ${n(x2)} ${n(y2)}` };
 }

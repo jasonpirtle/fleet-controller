@@ -9,27 +9,56 @@
   <script type="module" src="/controller.js"></script>
 </head>
 <body>
-  <header>
-    <h1>Controller</h1>
-    <p id="connection" role="status">Connecting to fleet-api…</p>
-    <label for="show">Show <select id="show"><option value="active">Active today</option><option value="all">Everyone</option></select></label>
-    <button type="button" class="key" id="pause">Pause fleet</button>
-    <button type="button" class="key go" id="new-ticket">New ticket</button>
-  </header>
-  <p id="sample" hidden>Sample data. These agents, tickets and messages are made up, and the buttons send nothing.</p>
-  <main>
-    <section id="board" aria-labelledby="h-board">
-      <div class="top">
-        <h2 id="h-board">Team map</h2>
-        <p id="tally"></p>
-        <p class="legend"><svg viewBox="0 0 34 8" aria-hidden="true"><path d="M1 4H33"/></svg>Ticket <svg viewBox="0 0 34 8" aria-hidden="true"><path class="dash" d="M1 4H33"/></svg>Message</p>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16"><g fill="#fff"><rect x="2" y="2" width="4.5" height="4.5" rx="1.2"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1.2" opacity=".75"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1.2" opacity=".75"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1.2"/></g></svg></div>
+        <h1 class="brand-name">fleet-controller</h1>
+        <span class="api-tag" role="status"><span class="dot idle" id="api-dot"></span><span id="connection">Connecting to fleet-api…</span></span>
       </div>
-      <div id="map" tabindex="0" role="region" aria-label="Team map, scrolls sideways on small screens"></div>
-    </section>
-    <aside id="desk" aria-label="Selected agent"></aside>
-    <section id="tray" aria-labelledby="h-needs"><h2 id="h-needs">Needs you</h2><div id="needs"></div></section>
-    <section id="log" aria-labelledby="h-log"><h2 id="h-log">Hand-offs</h2><div id="activity"></div></section>
-  </main>
-  <p id="said" role="status"></p>
+      <nav class="tabs" aria-label="View">
+        <button type="button" class="tab" data-view="board">Board <span class="kbd-mini">1</span></button>
+        <button type="button" class="tab" data-view="topology">Topology <span class="kbd-mini">2</span></button>
+        <button type="button" class="tab" data-view="activity">Activity <span class="kbd-mini">3</span></button>
+      </nav>
+      <div class="top-right">
+        <button type="button" class="cmd-btn" id="open-palette">Search or command <kbd>Ctrl K</kbd></button>
+        <button type="button" class="cmd-btn" id="pause" disabled title="Needs a new fleet-api route, coming next">Pause fleet</button>
+        <button type="button" class="cmd-btn primary" id="new-ticket">New ticket <kbd>T</kbd></button>
+      </div>
+    </header>
+
+    <main class="shell">
+      <div class="main-pane">
+        <section class="triage-strip" id="triage" aria-label="Needs you"></section>
+        <section class="view" id="view-board" aria-label="Board">
+          <div class="subbar"><div class="chip-row" id="show-chips"></div><span class="sub-note" id="tally"></span></div>
+          <div class="board-grid" id="board"></div>
+        </section>
+        <section class="view" id="view-topology" aria-label="Topology">
+          <div class="topo-wrap">
+            <div class="subbar"><div class="chip-row" id="topo-chips"></div><span class="sub-note">Right-click an agent for quick actions</span></div>
+            <div class="topo-canvas" id="topo"></div>
+          </div>
+        </section>
+        <section class="view" id="view-activity" aria-label="Activity">
+          <div class="subbar"><div class="chip-row" id="act-chips"></div><span class="sub-note" id="act-count"></span></div>
+          <div class="act-list" id="activity"></div>
+        </section>
+      </div>
+      <aside class="inspector" aria-label="Selected agent">
+        <div class="insp-head" id="insp-head"></div>
+        <div class="insp-feed" id="insp-feed"></div>
+        <div class="action-dock" id="dock"></div>
+      </aside>
+    </main>
+  </div>
+
+  <div class="radial-menu" id="radial" role="group" aria-label="Quick actions"></div>
+  <dialog class="palette" id="palette" aria-label="Search or command">
+    <input id="palette-input" placeholder="Jump to an agent or run a command" autocomplete="off" aria-label="Search agents and commands">
+    <div class="pal-list" id="palette-list"></div>
+  </dialog>
+  <div class="toast-wrap"><div class="toast" id="said" role="status"></div></div>
 </body>
 </html>
