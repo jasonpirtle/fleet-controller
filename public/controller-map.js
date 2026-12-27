@@ -59,7 +59,7 @@ export function stations({ agents = [], context = [], usage = [], drivers = [], 
       : row && !row.idle ? (lastAt && now - lastAt > STUCK_MS ? 'stuck' : 'working')
       : benched ? 'benched' : 'idle';
     return {
-      id: a.agent, name: a.agent, role, on: !benched, roles: (a.roles || []).map(r => ({ role: r.role, on: isOn(r) })), column: columnOf(role), state,
+      id: a.agent, name: a.agent, role, on: !benched, hasRole: (a.roles || []).length > 0, column: columnOf(role), state,
       model: a.model || 'unknown model', lane: row?.lane || a.lane || '', avatar: a.avatar || null,
       session: row?.session_id || null, tokens: row?.tokens ?? 0, limit: row?.limit || 150_000,
       today: today.get(a.agent) ?? null, lastAt, ticket: blockedOn.get(a.agent)?.id || row?.last_ticket || null,
