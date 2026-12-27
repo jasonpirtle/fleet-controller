@@ -58,8 +58,10 @@ export function stations({ agents = [], context = [], usage = [], drivers = [], 
       : blockedOn.has(a.agent) ? 'blocked'
       : row && !row.idle ? (lastAt && now - lastAt > STUCK_MS ? 'stuck' : 'working')
       : benched ? 'benched' : 'idle';
+    // `state` is the worst thing true of an agent. An agent can be on a turn and blocked at once, so those are also kept apart.
+    const working = !['down', 'failed'].includes(state) && !!row && !row.idle, blocked = state === 'blocked';
     return {
-      id: a.agent, name: a.agent, role, on: !benched, hasRole: (a.roles || []).length > 0, column: columnOf(role), state,
+      id: a.agent, name: a.agent, role, on: !benched, hasRole: (a.roles || []).length > 0, column: columnOf(role), state, working, blocked,
       model: a.model || 'unknown model', lane: row?.lane || a.lane || '', avatar: a.avatar || null,
       session: row?.session_id || null, tokens: row?.tokens ?? 0, limit: row?.limit || 150_000,
       today: today.get(a.agent) ?? null, lastAt, ticket: blockedOn.get(a.agent)?.id || row?.last_ticket || null,

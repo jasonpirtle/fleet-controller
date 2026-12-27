@@ -18,6 +18,29 @@ test('health says what is wrong, worst first', () => {
   assert.equal(state({}, { roles: [{ role: 'be', enabled: false }] }), 'benched');
 });
 
+test('working and blocked are kept apart, so an agent can be both', () => {
+  const flags = (extra, agent = {}) => {
+    const s = stations({ agents: [{ agent: 'a', roles: [{ role: 'be', enabled: true }], lane_up: true, ...agent }], ...extra }, now)[0];
+    return { working: s.working, blocked: s.blocked };
+  };
+  // Blocked goes by the newest hop: the earlier seat on the same ticket is not blocked.
+  const tickets = [{ id: 't', state: 'blocked', hops: [{ agent: 'z' }, { agent: 'a' }] }];
+  assert.deepEqual(flags({ ...row(false, 1), tickets }), { working: true, blocked: true });
+  assert.deepEqual(flags({ ...row(false, 11), tickets }), { working: true, blocked: true });
+  assert.deepEqual(flags({ ...row(true, 1), tickets }), { working: false, blocked: true });
+  assert.deepEqual(flags(row(false, 1)), { working: true, blocked: false });
+  assert.deepEqual(flags({ ...row(false, 1), tickets: [{ id: 't', state: 'blocked', hops: [{ agent: 'a' }, { agent: 'z' }] }] }), { working: true, blocked: false });
+  assert.deepEqual(flags(row(false, 11)), { working: true, blocked: false });
+  assert.deepEqual(flags({}), { working: false, blocked: false });
+  assert.equal(flags(row(false, 1), { lane_up: false }).working, false);
+  assert.equal(flags({ ...row(false, 1), drivers: [{ sessions: [{ agent: 'a', state: 'error' }] }] }).working, false);
+});
+
+test('the sample has an agent working, one blocked and one that is both', () => {
+  const kinds = stations(data, now).map(s => `${s.working}/${s.blocked}`);
+  for (const kind of ['true/false', 'false/true', 'true/true']) assert.ok(kinds.includes(kind), kind);
+});
+
 test('ticket stages and messages both become moves, newest first', () => {
   const list = moves(data);
   assert.deepEqual(list.map(m => m.at), list.map(m => m.at).toSorted((a, b) => b - a));
@@ -34,7 +57,7 @@ test('repeat hand-offs share one line, and old ones drop off', () => {
 });
 
 test('the tray lists approvals, blocked tickets, questions and lost messages', () => {
-  assert.deepEqual(needs(data).map(n => n.kind), ['Approval', 'Blocked', 'Question']);
+  assert.deepEqual(needs(data).map(n => n.kind), ['Approval', 'Blocked', 'Blocked', 'Question']);
   assert.equal(needs({ handshakes: [{ msg_id: 'm', recipient: 'pt', state: 'dead', topic: 't' }] })[0].kind, 'Undelivered');
 });
 

@@ -11,6 +11,7 @@ export function sample(now = Date.now()) {
       agent('opencode-pm', 'pm', 'openai/gpt-6.2-sol', 'opencode'),
       agent('anvil', 'be', 'anthropic/claude-opus-5-6', 'claude-cli'),
       agent('wire', 'fe', 'anthropic/claude-sonnet-5-6', 'claude-cli'),
+      agent('forge', 'be', 'openai/gpt-6.2-sol', 'opencode'),
       agent('devops-engineer', 'devops', 'anthropic/claude-sonnet-5-6', 'claude-cli'),
       agent('opencode', 'pt', 'openai/gpt-6.2-sol', 'opencode'),
       agent('agy', 'pt', 'antigravity-acp/gemini-4-neon', 'agy'),
@@ -22,8 +23,9 @@ export function sample(now = Date.now()) {
       ctx('wire', 128_400, true, 38, 'claude-cli'), ctx('devops-engineer', 40_482, true, 52, 'claude-cli'),
       ctx('opencode', 112_900, false, 2, 'opencode'), ctx('agy', 58_000, false, 17, 'agy'),
       ctx('po-agent', 22_300, true, 26, 'claude-cli'), ctx('triage', 163_000, true, 95, 'opencode'),
+      ctx('forge', 70_500, false, 2, 'opencode'),
     ],
-    usage: [['opencode-pm', 1_921_371], ['anvil', 864_000], ['wire', 412_300], ['devops-engineer', 96_000], ['opencode', 1_274_081], ['agy', 205_411], ['po-agent', 88_200], ['triage', 31_000]]
+    usage: [['opencode-pm', 1_921_371], ['anvil', 864_000], ['wire', 412_300], ['forge', 238_000], ['devops-engineer', 96_000], ['opencode', 1_274_081], ['agy', 205_411], ['po-agent', 88_200], ['triage', 31_000]]
       .map(([name, fresh]) => ({ agent: name, today: { new: fresh } })),
     drivers: [],
     permissions: [{ id: 'per_1', driver: 'claude', sessionId: 'sample:anvil', title: 'anvil wants to run: npm install' }],
@@ -31,6 +33,7 @@ export function sample(now = Date.now()) {
       { id: 'tkt_sample1', request: 'Keep a clear request when an agent is busy', from: 'human-supervisor', state: 'open', stage: 'test', hops: [hop('route', 'opencode-pm', 64), hop('build', 'anvil', 51), hop('test', 'opencode', 6, 'running')] },
       { id: 'tkt_sample2', request: 'Show tokens used on the Agents page', from: 'human-supervisor', state: 'blocked', stage: 'build', error: 'wire needs a decision: 7 days or 30 days of usage?', hops: [hop('route', 'opencode-pm', 120), hop('build', 'wire', 40, 'failed')] },
       { id: 'tkt_sample3', request: 'Time limits for test runs', from: 'opencode-pm', state: 'done', stage: 'done', hops: [hop('build', 'devops-engineer', 200), hop('test', 'agy', 130), hop('decide', 'po-agent', 88)] },
+      { id: 'tkt_sample4', request: 'Retry a lost message once', from: 'human-supervisor', state: 'blocked', stage: 'build', error: 'forge needs a decision: retry at once, or after a minute?', hops: [hop('route', 'opencode-pm', 75), hop('build', 'forge', 45, 'failed')] },
     ],
     handshakes: [
       msg('m1', 'opencode', 'anvil', 'Test 4 fails on a restart: can you look?', 3, 'sent', ['input']),

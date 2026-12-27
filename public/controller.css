@@ -804,7 +804,14 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .card-role, .insp-sub { overflow: hidden; text-overflow: ellipsis; }
 .card-role { white-space: nowrap; }
 .card-links span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card.is-working { border-color: rgba(56, 189, 248, .34); }
+/* Each sign has its own place, so all can show at once: working is the border, blocked a bar inside it, selected a ring outside it, focus a ring outside that. */
+.card.selected, .card.is-working.selected { box-shadow: 0 0 0 1px var(--bg), 0 0 0 3px var(--accent), 0 8px 24px rgba(0, 0, 0, .32); }
+.card.is-working, .card.is-working.selected { padding: 11px; border: 2px solid rgba(56, 189, 248, .9); }
+.card.is-blocked::before { content: ''; position: absolute; inset: 8px auto 8px 0; width: 5px; border-radius: 0 3px 3px 0; background: var(--warn); }
+.card.selected:focus-visible { outline-offset: 4px; }
+.stop-icon { width: 14px; height: 14px; flex-shrink: 0; }
+.stop-sign { fill: var(--warn); }
+.stop-bar { fill: #1a1204; }
 .card.lit { animation: lit 1.2s ease-out; }
 @keyframes lit { 0% { background: rgba(99, 102, 241, .5); } }
 .avatar, .insp-avatar { background: #475569 center / cover; }
@@ -822,11 +829,17 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .topo-wrap { flex: 1; min-height: 0; }
 .topo-canvas { overflow: auto; }
 .topo-canvas svg { display: block; width: 100%; height: 100%; min-width: 760px; min-height: 440px; }
-.topo-canvas .t-node rect { fill: var(--surface); stroke: rgba(255, 255, 255, .14); }
-.topo-canvas .t-node.crit rect { stroke: rgba(239, 68, 68, .6); }
-.topo-canvas .t-node.selected rect { fill: var(--surface-active); stroke: var(--accent); stroke-width: 2; }
-.topo-canvas .t-node:focus { outline: none; }
-.topo-canvas .t-node:focus-visible rect { stroke: #a5b4fc; stroke-width: 3; }
+/* Outlines keep their width in screen pixels when the map shrinks on a phone. */
+.t-box, .t-ring, .t-focus { vector-effect: non-scaling-stroke; }
+.t-box { fill: var(--surface); stroke: rgba(255, 255, 255, .14); }
+.t-node.crit .t-box { stroke: rgba(239, 68, 68, .6); }
+.t-node.selected .t-box { fill: var(--surface-active); stroke: var(--accent); stroke-width: 2; }
+.t-node.working .t-box { stroke: rgba(56, 189, 248, .9); stroke-width: 2.5; }
+.t-ring { fill: none; stroke: var(--accent); stroke-width: 2; }
+.t-bar { fill: var(--warn); }
+.t-focus { display: none; fill: none; stroke: #a5b4fc; stroke-width: 2; }
+.t-node:focus { outline: none; }
+.t-node:focus-visible .t-focus { display: inline; }
 .t-name { fill: var(--text); font-size: 13px; font-weight: 600; }
 .t-sub { fill: var(--text-2); font: 11.5px var(--mono); }
 .t-col { fill: var(--text-3); font-size: 12.5px; font-weight: 600; text-anchor: middle; }
