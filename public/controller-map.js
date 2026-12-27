@@ -55,7 +55,7 @@ export function stations({ agents = [], context = [], usage = [], drivers = [], 
       : row && !row.idle ? (lastAt && now - lastAt > STUCK_MS ? 'stuck' : 'working')
       : benched ? 'benched' : 'idle';
     return {
-      id: a.agent, name: a.agent, role, column: columnOf(role), state,
+      id: a.agent, name: a.agent, role, on: (a.roles || []).find(r => r.role === role)?.enabled !== false, column: columnOf(role), state,
       model: a.model || 'unknown model', lane: row?.lane || a.lane || '', avatar: a.avatar || null,
       session: row?.session_id || null, tokens: row?.tokens ?? 0, limit: row?.limit || 150_000,
       today: today.get(a.agent) ?? null, lastAt, ticket: blockedOn.get(a.agent)?.id || row?.last_ticket || null,
@@ -100,7 +100,7 @@ export function needs({ permissions = [], tickets = [], handshakes = [] }) {
     ...permissions.map(p => ({ id: p.id, kind: 'Approval', agent: null, text: p.title || p.id, action: 'Review' })),
     ...tickets.filter(t => t.state === 'blocked').map(t => ({ id: t.id, kind: 'Blocked', agent: t.hops?.at(-1)?.agent || null, text: firstLine(t.error || t.request), action: 'Unblock' })),
     ...handshakes.filter(m => m.recipient === HUMAN && !['acked', 'dead'].includes(m.state)).map(m => ({ id: m.msg_id, kind: 'Question', agent: m.sender, text: firstLine(m.topic), action: 'Answer' })),
-    ...handshakes.filter(m => m.state === 'dead').map(m => ({ id: m.msg_id, kind: 'Undelivered', agent: m.recipient, text: firstLine(m.topic), action: 'Resend' })),
+    ...handshakes.filter(m => m.state === 'dead').map(m => ({ id: m.msg_id, kind: 'Undelivered', agent: m.recipient, text: firstLine(m.topic), action: 'Follow up' })),
   ];
 }
 

@@ -162,3 +162,24 @@ kbd { display: block; font: 600 13px/1.2 var(--display); opacity: .72; }
   *, .station .sweep { animation: none !important; transition: none !important; }
   .line.run .track { stroke-width: 9; }
 }
+
+/* Forms */
+.plain { justify-self: start; min-block-size: 32px; padding: 0; border: 0; background: none; color: var(--on-desk); text-decoration: underline; text-underline-offset: 4px; }
+dialog { inline-size: min(560px, calc(100% - 32px)); max-block-size: calc(100% - 32px); padding: 24px; border: 1px solid var(--edge); border-radius: 16px; background: var(--board); color: var(--ink); }
+dialog::backdrop { background: #02100fb3; }
+dialog form { display: grid; gap: 10px; }
+dialog h2 { font-size: 24px; overflow-wrap: anywhere; }
+dialog p { overflow-wrap: anywhere; }
+dialog label { margin-block-start: 6px; font-weight: 600; }
+dialog small { font-size: 14px; color: var(--soft); }
+dialog :is(textarea, input, select) { inline-size: 100%; min-block-size: 44px; padding: 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--board-2); color: var(--ink); font: inherit; }
+.acts { display: flex; flex-wrap: wrap; gap: 14px 12px; margin-block: 12px 5px; }
+.key.stop { background: #c22f1f; color: #fff; box-shadow: 0 5px 0 var(--stop-side); }
+.talk { display: grid; gap: 14px; max-block-size: 55vh; overflow: auto; }
+.talk p { white-space: pre-wrap; }
+.talk b { color: var(--soft); }
+.talk [data-who="user"] { padding-inline-start: 12px; border-inline-start: 3px solid var(--edge); }
+#answer { white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 240px; overflow: auto; }
+#h-done { padding-block-start: 22px; }
+#done [data-ok="true"] { color: inherit; }
+#done [data-ok="false"] { color: var(--red); }

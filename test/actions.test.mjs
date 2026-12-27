@@ -1,0 +1,85 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { createController } from '../server.mjs';
+import * as A from '../public/controller-actions.js';
+
+const listen = server => new Promise(r => server.listen(0, '127.0.0.1', () => r(server.address().port)));
+async function start(t, status = 200, opts = {}) {
+  const seen = [];
+  const fleet = http.createServer(async (req, res) => {
+    let text = '';
+    for await (const c of req) text += c;
+    seen.push([req.method, req.url, text ? JSON.parse(text) : null]);
+    if (status === null) return;
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end(status === 200 ? '{"ok":true}' : '{"error":"busy"}');
+  });
+  const app = createController({ fleetUrl: `http://127.0.0.1:${await listen(fleet)}`, ...opts });
+  const base = `http://127.0.0.1:${await listen(app)}`;
+  t.after(() => { for (const s of [app, fleet]) { s.closeAllConnections(); s.close(); } });
+  // A browser adds Origin to every write; node does not.
+  const page = (path, init = {}) => fetch(base + path, { ...init, headers: { ...init.headers, origin: base } });
+  return { base, seen, page };
+}
+
+test('every button reaches exactly one fleet-api route', async t => {
+  const { seen, page } = await start(t);
+  const from = 'human-supervisor';
+  const cases = [
+    [A.message('anvil', 'hi'), 'POST', '/agents/anvil/inbox', { text: 'hi', from, track: true }],
+    [A.message('anvil', 'hi', { now: true }), 'POST', '/agents/anvil/inbox', { text: 'hi', from, track: true, delivery: 'steer' }],
+    [A.message('pt', 'a\nb', { needs: ['input'] }), 'POST', '/agents/pt/inbox', { text: 'a\nb', from, needs: ['input'], topic: 'a' }],
+    [A.ensure('anvil'), 'POST', '/agents/anvil/inbox/ensure', {}],
+    [A.clear('anvil'), 'POST', '/agents/anvil/inbox/clear', {}],
+    [A.stop('claude-cli:be'), 'POST', '/sessions/claude-cli%3Abe/interrupt', {}],
+    [A.sessionModel('ses_a', 'x/y'), 'POST', '/sessions/ses_a/model', { model: 'x/y' }],
+    [A.savedModel('anvil', 'v1', 'x/y'), 'PATCH', '/agents/anvil/profile', { version: 'v1', set: { model: 'x/y' }, by: from }],
+    [A.bench('anvil', 'be', 'v1', false), 'PUT', '/agents/anvil/roles/be', { version: 'v1', enabled: false, by: from }],
+    [A.newTicket({ request: 'do it', workspace: 'w' }), 'POST', '/tickets', { request: 'do it', from, workspace: 'w' }],
+    [A.newTicket({ request: 'do it', workspace: '' }), 'POST', '/tickets', { request: 'do it', from }],
+    [A.continueTicket('tkt_1', { note: 'n', agent: '' }), 'POST', '/tickets/tkt_1/continue', { from, note: 'n' }],
+    [A.continueTicket('tkt_1', { close: true }), 'POST', '/tickets/tkt_1/continue', { from, close: true }],
+    [A.cancelTicket('tkt_1', ''), 'POST', '/tickets/tkt_1/cancel', {}],
+    [A.permit('p1', false), 'POST', '/permissions/p1/reply', { allow: false }],
+    [A.ack('send-1'), 'POST', '/handshakes/send-1/ack', { agent: from }],
+  ];
+  for (const [request, ...want] of cases) {
+    assert.equal((await A.send(request, page)).ok, true, want[1]);
+    assert.deepEqual(seen.at(-1), want);
+  }
+  assert.equal(seen.length, cases.length);
+});
+
+test('a write from another site, of another kind, or with extra fields never reaches fleet-api', async t => {
+  const { base, seen, page } = await start(t);
+  const init = (body, headers = {}, method = 'POST') => ({ method, headers: { 'content-type': 'application/json', ...headers }, body });
+  const status = async (path, i, f = page) => (await f(path, i)).status;
+  const raw = (path, i) => fetch(base + path, i);
+  assert.equal(await status('/api/agents/a/clear', init('{}'), raw), 403);
+  assert.equal(await status('/api/agents/a/clear', init('{}', { origin: 'http://evil.example' }), raw), 403);
+  assert.equal(await status('/api/agents/a/clear', init('{}', { 'content-type': 'text/plain' })), 415);
+  assert.equal(await status('/api/agents/a/clear', init('{')), 400);
+  assert.equal(await status('/api/agents/a/clear', init('[]')), 400);
+  assert.equal(await status('/api/agents/a/inbox', init('{"text":"x","handshake":{}}')), 400);
+  assert.equal(await status('/api/agents/a/inbox', init(JSON.stringify({ text: 'x'.repeat(300_000) }))), 413);
+  for (const p of ['/api/agents/a%2Fb/clear', '/api/agents/..%2Fhomes/clear', '/api/agents/a/launch', '/api/homes/activate', '/api/service/start', '/api/sessions/a']) assert.equal(await status(p, init('{}')), 405, p);
+  assert.equal(await status('/api/sessions/a', init('{}', {}, 'DELETE')), 405);
+  assert.deepEqual(seen, []);
+});
+
+test('a refusal says why, and a timeout is not called a failure', async t => {
+  const busy = await start(t, 409);
+  assert.deepEqual(await A.send(A.clear('a'), busy.page), { ok: false, error: 'busy' });
+  const slow = await start(t, null, { writeTimeoutMs: 80 });
+  const r = await A.send(A.message('a', 'x'), slow.page);
+  assert.equal(r.unsure, true);
+  assert.match(r.error, /may still have gone through/);
+});
+
+test('conversations read the same from every lane', () => {
+  assert.deepEqual(A.transcript([
+    { type: 'assistant', content: [{ type: 'reasoning', text: 'no' }, { type: 'text', text: 'two' }] },
+    { role: 'user', text: 'one' }, { type: 'tool', text: 'skip' },
+  ]), [{ who: 'user', text: 'one' }, { who: 'assistant', text: 'two' }]);
+});

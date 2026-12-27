@@ -12,6 +12,8 @@ const FILES = new Map([
   ['/', ['index.html', HTML]],
   ['/controller.js', ['controller.js', JS]],
   ['/controller-api.js', ['controller-api.js', JS]],
+  ['/controller-actions.js', ['controller-actions.js', JS]],
+  ['/controller-dialog.js', ['controller-dialog.js', JS]],
   ['/controller-map.js', ['controller-map.js', JS]],
   ['/controller-sample.js', ['controller-sample.js', JS]],
   ['/controller.css', ['controller.css', CSS]],
@@ -26,10 +28,58 @@ export const ROUTES = new Map([
   ['/api/permissions', '/permissions'],
   ['/api/tickets', '/tickets'],
   ['/api/handshakes', '/handshakes?limit=200'],
+  ['/api/models', '/models'],
+  ['/api/workspaces', '/workspaces'],
+  ['/api/roles', '/roles'],
 ]);
 // Agent pictures: a plain file name only, so nothing else can be reached through it.
 const AVATAR = /^\/avatars\/[A-Za-z0-9][\w-]{0,63}\.(?:jpe?g|png|webp)$/;
-export const upstreamFor = pathname => ROUTES.get(pathname) || (AVATAR.test(pathname) ? pathname : null);
+// One path part: a plain name or id, never "." or "..", and nothing encoded except the ":" in a lane's session id.
+const N = '([A-Za-z0-9](?:[\\w.-]|%3A|:){0,127})';
+const route = (method, page, fleet, fields = null) => ({ method, page: new RegExp(`^${page.replaceAll(':n', N)}$`), fleet, fields });
+const READS = [
+  route('GET', '/api/launches/:n', '/launches/$1'),
+  route('GET', '/api/agents/:n/profile', '/agents/$1/profile'),
+  route('GET', '/api/sessions/:n/messages', '/sessions/$1/messages?limit=20&order=desc'),
+];
+/** Every write the page can make, with the only fields it may send. Anything else is refused here. */
+export const WRITES = [
+  route('POST', '/api/agents/:n/inbox', '/agents/$1/inbox', ['text', 'from', 'track', 'delivery', 'needs', 'topic']),
+  route('POST', '/api/agents/:n/ensure', '/agents/$1/inbox/ensure', []),
+  route('POST', '/api/agents/:n/clear', '/agents/$1/inbox/clear', []),
+  route('PATCH', '/api/agents/:n/profile', '/agents/$1/profile', ['version', 'set', 'by']),
+  route('PUT', '/api/agents/:n/roles/:n', '/agents/$1/roles/$2', ['version', 'enabled', 'by']),
+  route('POST', '/api/sessions/:n/interrupt', '/sessions/$1/interrupt', []),
+  route('POST', '/api/sessions/:n/model', '/sessions/$1/model', ['model']),
+  route('POST', '/api/tickets', '/tickets', ['request', 'from', 'workspace']),
+  route('POST', '/api/tickets/:n/continue', '/tickets/$1/continue', ['note', 'agent', 'from', 'close']),
+  route('POST', '/api/tickets/:n/cancel', '/tickets/$1/cancel', ['reason']),
+  route('POST', '/api/permissions/:n/reply', '/permissions/$1/reply', ['allow']),
+  route('POST', '/api/handshakes/:n/ack', '/handshakes/$1/ack', ['agent']),
+];
+const match = (list, method, pathname) => {
+  const hit = list.find(r => r.method === method && r.page.test(pathname));
+  return hit ? { path: pathname.replace(hit.page, hit.fleet), fields: hit.fields } : null;
+};
+export const upstreamFor = pathname => ROUTES.get(pathname) || (AVATAR.test(pathname) ? pathname : null) || match(READS, 'GET', pathname)?.path || null;
+const MAX_BODY = 256 * 1024;
+
+/** The body of a write, checked. Throws {status, message}. */
+async function writeBody(req, fields) {
+  const refuse = (status, message) => Object.assign(new Error(message), { status });
+  // The page's own origin only: another site open in the same browser must not press these buttons.
+  if (req.headers.origin !== `http://${req.headers.host}`) throw refuse(403, 'unexpected origin');
+  if (!/^application\/json\b/.test(req.headers['content-type'] || '')) throw refuse(415, 'send JSON');
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) { size += c.length; if (size > MAX_BODY) throw refuse(413, 'too large'); chunks.push(c); }
+  let body;
+  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw refuse(400, 'not valid JSON'); }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw refuse(400, 'send a JSON object');
+  const extra = Object.keys(body).filter(k => !fields.includes(k));
+  if (extra.length) throw refuse(400, `unexpected field: ${extra.join(', ')}`);
+  return JSON.stringify(body);
+}
 
 const SECURITY = {
   'cache-control': 'no-store',
@@ -46,19 +96,39 @@ export function fleetOrigin(value = 'http://127.0.0.1:8860') {
   return url.origin;
 }
 
-export function createController({ fleetUrl, timeoutMs = 10_000 } = {}) {
+export function createController({ fleetUrl, timeoutMs = 10_000, writeTimeoutMs = 60_000 } = {}) {
   const fleet = fleetOrigin(fleetUrl);
   const json = (res, status, body) => {
     res.writeHead(status, { ...SECURITY, 'content-type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(body));
   };
 
+  async function relay(res, to, timeout, init = {}) {
+    try {
+      const r = await fetch(fleet + to, { ...init, signal: AbortSignal.timeout(timeout), redirect: 'error' });
+      const body = Buffer.from(await r.arrayBuffer());
+      res.writeHead(r.status, { ...SECURITY, 'content-type': r.headers.get('content-type') || 'application/json' });
+      return res.end(body);
+    } catch (e) {
+      // A write that timed out may still have happened, so the page must not call it a failure.
+      if (init.method && e.cause?.code !== 'ECONNREFUSED') return json(res, 504, { error: 'fleet-api did not answer in time', code: 'FLEET_TIMEOUT' });
+      return json(res, 502, { error: `fleet-api unavailable: ${e.cause?.code || e.message}`, code: 'FLEET_OFFLINE' });
+    }
+  }
+
   return http.createServer(async (req, res) => {
     // Loopback hosts only, so a hostile page cannot reach this through DNS rebinding.
     if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host || '')) return json(res, 403, { error: 'unexpected host' });
-    if (req.method !== 'GET') return json(res, 405, { error: 'the controls are not connected yet' });
-
     const pathname = req.url.split('?')[0];
+    if (req.method !== 'GET') {
+      const write = match(WRITES, req.method, pathname);
+      if (!write) return json(res, 405, { error: 'not something the controller can do' });
+      let body;
+      try { body = await writeBody(req, write.fields); }
+      catch (e) { res.setHeader('connection', 'close'); return json(res, e.status || 400, { error: e.message }); }
+      return relay(res, write.path, writeTimeoutMs, { method: req.method, headers: { 'content-type': 'application/json' }, body });
+    }
+
     const file = FILES.get(pathname);
     if (file) {
       try {
@@ -72,14 +142,7 @@ export function createController({ fleetUrl, timeoutMs = 10_000 } = {}) {
 
     const upstream = upstreamFor(pathname);
     if (!upstream) return json(res, 404, { error: 'not found' });
-    try {
-      const r = await fetch(fleet + upstream, { signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
-      const body = Buffer.from(await r.arrayBuffer());
-      res.writeHead(r.status, { ...SECURITY, 'content-type': r.headers.get('content-type') || 'application/json' });
-      return res.end(body);
-    } catch (e) {
-      return json(res, 502, { error: `fleet-api unavailable: ${e.cause?.code || e.message}`, code: 'FLEET_OFFLINE' });
-    }
+    return relay(res, upstream, timeoutMs);
   });
 }
 

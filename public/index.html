@@ -13,7 +13,7 @@
     <h1>Controller</h1>
     <p id="connection" role="status">Connecting to fleet-api…</p>
     <label for="show">Show <select id="show"><option value="active">Active today</option><option value="all">Everyone</option></select></label>
-    <button type="button" class="key" id="pause">Pause fleet</button>
+    <button type="button" class="key" id="pause" disabled title="Needs a new fleet-api route, coming next">Pause fleet</button>
     <button type="button" class="key go" id="new-ticket">New ticket</button>
   </header>
   <p id="sample" hidden>Sample data. These agents, tickets and messages are made up, and the buttons send nothing.</p>
@@ -27,7 +27,7 @@
       <div id="map" tabindex="0" role="region" aria-label="Team map, scrolls sideways on small screens"></div>
     </section>
     <aside id="desk" aria-label="Selected agent"></aside>
-    <section id="tray" aria-labelledby="h-needs"><h2 id="h-needs">Needs you</h2><div id="needs"></div></section>
+    <section id="tray" aria-labelledby="h-needs"><h2 id="h-needs">Needs you</h2><div id="needs"></div><h2 id="h-done">You did</h2><div id="done"></div></section>
     <section id="log" aria-labelledby="h-log"><h2 id="h-log">Hand-offs</h2><div id="activity"></div></section>
   </main>
   <p id="said" role="status"></p>

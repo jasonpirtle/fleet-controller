@@ -2,7 +2,7 @@
 
 See a fleet team at work and control it. The map shows each agent's health and draws a line when a ticket or message moves between agents.
 
-**Today:** the live map, health, "Needs you" list and hand-off log. The buttons are drawn but not connected yet, and the server refuses every write.
+**Today:** the live map, health, "Needs you" list and hand-off log. The buttons ask, message, stop, start, clear, bench or swap the model of an agent, and start or unblock tickets. Pause, moving a running ticket and attaching a skill wait for new fleet-api routes.
 
 ## Run
 
