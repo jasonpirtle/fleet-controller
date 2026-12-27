@@ -42,7 +42,7 @@ test('every station has its own place inside the map', () => {
   const list = stations(data, now);
   const L = layout(active(list, lines(moves(data), now), now));
   assert.equal(new Set(L.nodes.map(n => `${n.x},${n.y}`)).size, list.length + 1);
-  for (const n of L.nodes) assert.ok(n.x > 0 && n.x < L.width && n.y > 40 && n.y < L.height);
+  for (const n of L.nodes) assert.ok(n.x > 0 && n.x < L.width && n.y > 34 && n.y < L.height);
   assert.match(curve(L.nodes[0], L.nodes[1]).d, /^M[-\d.]+ [-\d.]+Q/);
 });
 

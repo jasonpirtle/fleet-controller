@@ -15,6 +15,7 @@ function field(f) {
 /** `actions`: [{id, label, tone?: go|stop, free?: true skips required fields}]. The first is the default. */
 export function ask({ title, text = '', rows = null, fields = [], actions = [] }) {
   const d = document.createElement('dialog');
+  d.className = 'form';
   d.setAttribute('aria-labelledby', 'ask-title');
   d.innerHTML = `<form method="dialog"><h2 id="ask-title">${h(title)}</h2>${text ? `<p>${h(text)}</p>` : ''}
     ${rows ? `<div class="talk" tabindex="0">${rows.map(r => `<div data-who="${h(r.who)}"><b>${r.who === 'user' ? 'Sent to it' : 'Its reply'}</b><p>${h(r.text)}</p></div>`).join('') || '<p>Nothing here yet.</p>'}</div>` : ''}

@@ -1,14 +1,26 @@
 import { SOURCES, connectionText, h, load } from './controller-api.js';
 import * as A from './controller-actions.js';
 import { ask } from './controller-dialog.js';
-import { HEALTH, HUMAN, SIZE, active, ago, compact, curve, isTrouble, layout, lines, moves, needs, stations } from './controller-map.js';
+import { COLUMNS, HEALTH, HUMAN, SIZE, active, ago, compact, curve, layout, lines, moves, needs, stations } from './controller-map.js';
 
 const $ = id => document.getElementById(id);
 const SAMPLE = new URLSearchParams(location.search).has('sample');
-const RING = 2 * Math.PI * (SIZE.r + 1);
-const trouble = state => (['failed', 'down'].includes(state) ? 'red' : isTrouble(state) ? 'amber' : 'none');
-const initials = name => name.split(/[-_. ]+/).filter(Boolean).map(w => w[0]).join('').slice(0, 2).toUpperCase() || '?';
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const VIEWS = ['board', 'topology', 'activity'];
+const initials = name => (name.split(/[-_. ]+/).filter(Boolean).map(w => w[0]).join('').slice(0, 2) || '?').toUpperCase().padEnd(2, name[1]?.toUpperCase() || '');
+const COLORS = { pm: '#7c3aed', be: '#0369a1', pe: '#0369a1', sr: '#4338ca', fe: '#b45309', devops: '#0e7490', pt: '#15803d', qa: '#15803d', po: '#be185d' };
+const colorOf = role => COLORS[role] || '#475569';
+
+/** What each button is called, its key, and its group in the dock. `DO` below says what it does. */
+const ACTIONS = [
+  { group: 'Quick ask', id: 'status', label: 'Status?', k: 'S' }, { group: 'Quick ask', id: 'eta', label: 'ETA?', k: 'E' },
+  { group: 'Quick ask', id: 'next', label: 'Next?', k: 'N' }, { group: 'Quick ask', id: 'stuck', label: 'Blocked?', k: 'B' },
+  { group: 'Interact', id: 'message', label: 'Message', k: 'M' }, { group: 'Interact', id: 'help', label: 'Get help', k: 'H' },
+  { group: 'Interact', id: 'context', label: 'Add context', k: 'A' }, { group: 'Interact', id: 'model', label: 'Swap model', k: 'W' },
+  { group: 'Lifecycle', id: 'start', label: 'Start', k: 'G', cls: 'start' }, { group: 'Lifecycle', id: 'stop', label: 'Stop', k: 'X', cls: 'stop' },
+  { group: 'Lifecycle', id: 'clear', label: 'Clear', k: 'C' }, { group: 'Lifecycle', id: 'bench', label: 'Bench', k: 'O' },
+];
+const PAD = ACTIONS.filter(a => a.group === 'Quick ask');
 
 /** Pictures that loaded. One that is missing keeps the agent's initials, and is asked for once. */
 const pictures = new Map();
@@ -22,113 +34,131 @@ function picture(url) {
   return pictures.get(url) || false;
 }
 
-/** Per agent: what its panel says, and the light on each of its buttons. */
+/** Per agent: its last reply, and the light on each of its buttons. */
 const answers = new Map(), lights = new Map(), did = [];
 const dismissed = new Set(JSON.parse(localStorage.getItem('dismissed') || '[]'));
 let data = {}, errors = [], selected = null, view = null, seen = null;
+let page = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'board';
+const filter = { show: 'active', topo: 'all', act: 'all' };
 
-/** The quick questions around the pad, then the keys under it. `k` is the shortcut printed on the key. */
-const PAD = [
-  { id: 'status', label: 'Status?', k: 'S' }, { id: 'eta', label: 'ETA?', k: 'E' },
-  { id: 'next', label: "What's next?", k: 'N' }, { id: 'stuck', label: 'Blocked?', k: 'B' },
-];
-const CORE = [{ id: 'start', label: 'Start', k: 'G' }, { id: 'stop', label: 'Stop', k: 'X' }];
-const KEYS = [
-  { id: 'message', label: 'Message', k: 'M' }, { id: 'help', label: 'Get help', k: 'H' }, { id: 'context', label: 'Add context', k: 'A' },
-  { id: 'model', label: 'Swap model', k: 'W' }, { id: 'clear', label: 'Clear', k: 'C' }, { id: 'bench', label: 'Bench', k: 'O' },
-];
-const lit = key => (lights.has(key) ? `data-state="${lights.get(key)}"` : '');
-const button = (b, cls = '') => `<button type="button" id="do-${b.id}" data-do="${b.id}" ${lit(`${selected}:${b.id}`)} class="${cls}" aria-keyshortcuts="${b.k}">${h(b.label)}<kbd>${b.k}</kbd></button>`;
-
-function station(s) {
-  const used = Math.min(1, (s.tokens || 0) / (s.limit || 1));
-  const word = s.state === 'you' ? '' : s.state === 'idle' && used >= 1 ? 'Context full' : HEALTH[s.state];
-  const label = s.state === 'you' ? 'You' : `${s.name}, ${s.role}, ${word}, ${Math.round(used * 100)}% of context used`;
-  const clip = `clip-${s.id.replace(/[^\w-]/g, '_')}`;
-  return `<g class="station" data-id="${h(s.id)}" data-column="${s.column}" data-role="${h(s.role)}" data-state="${s.state}" data-trouble="${trouble(s.state)}"
-    transform="translate(${s.x} ${s.y})" ${s.state === 'you' ? `role="img"` : `role="button" tabindex="0" aria-pressed="${s.id === selected}"`} aria-label="${h(label)}">
-    <ellipse class="shadow" cy="9" rx="${SIZE.r + 6}" ry="${SIZE.r + 6}"/>
-    <circle class="select" r="${SIZE.r + 15}"/><circle class="sweep" r="${SIZE.r + 9}"/>
-    <circle class="body" r="${SIZE.r - 5}"/>
-    ${s.state === 'you' ? '' : `<circle class="gauge" r="${SIZE.r + 1}"/><circle class="fill${used >= 0.85 ? ' over' : ''}" r="${SIZE.r + 1}" transform="rotate(-90)" stroke-dasharray="${(used * RING).toFixed(1)} ${RING.toFixed(1)}"/>`}
-    <text class="initials" dy="10">${h(s.state === 'you' ? 'You' : initials(s.name))}</text>
-    ${picture(s.avatar) ? `<clipPath id="${clip}"><circle r="${SIZE.r - 7}"/></clipPath><image href="${h(s.avatar)}" x="${-SIZE.r}" y="${-SIZE.r}" width="${SIZE.r * 2}" height="${SIZE.r * 2}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice"/>` : ''}
-    ${s.state === 'you' ? '' : `<text class="name" y="${SIZE.r + 29}">${h(s.name)}</text><text class="status" y="${SIZE.r + 48}">${h(`${s.role} · ${word}`)}</text>`}
-  </g>`;
+/** Replace an element's content only when it changed, keeping scroll and keyboard focus. */
+const drawn = new WeakMap();
+function put(el, html) {
+  if (drawn.get(el) === html) return;
+  const focus = el.contains(document.activeElement) ? document.activeElement : null, key = focus?.id || focus?.dataset.focus, top = el.scrollTop;
+  drawn.set(el, html);
+  el.innerHTML = html;
+  // The page's policy blocks style attributes, so sizes and colours are set from data here.
+  for (const x of el.querySelectorAll('[data-width]')) x.style.width = `${x.dataset.width}%`;
+  for (const x of el.querySelectorAll('[data-color]')) x.style.backgroundColor = x.dataset.color;
+  for (const x of el.querySelectorAll('[data-picture]')) x.style.backgroundImage = `url("${encodeURI(x.dataset.picture)}")`;
+  el.scrollTop = top;
+  if (key) (document.getElementById(key) || el.querySelector(`[data-focus="${CSS.escape(key)}"]`))?.focus({ preventScroll: true });
 }
 
-function line(l, places, height, taken) {
-  const a = places.get(l.from), b = places.get(l.to);
-  if (!a || !b) return '';
-  const c = curve(a, b, l.kind, { others: [...places.values()].filter(n => n !== a && n !== b), height, taken });
-  const who = `${a.name} to ${b.name}: ${l.text}`;
-  return `<g class="line" data-key="${h(l.key)}" data-to="${h(l.to)}" data-kind="${l.kind}" data-column="${a.column}" data-role="${h(a.role)}" tabindex="0" role="button" aria-label="${h(who)}">
-    <title>${h(who)}</title><g opacity="${l.strength.toFixed(2)}"><path class="track" d="${c.d}"/><polygon points="0,-8 14,0 0,8" transform="${c.tip}"/></g>
-    <path class="comet" pathLength="100" d="${c.d}"/><path class="comet core" pathLength="100" d="${c.d}"/><path class="hit" d="${c.d}"/></g>`;
+const used = s => Math.round((s.tokens || 0) / (s.limit || 1) * 100);
+/** The one thing wrong with an agent, or null. */
+function condition(s) {
+  if (['failed', 'down'].includes(s.state)) return { text: HEALTH[s.state], tone: 'crit' };
+  if (['stuck', 'blocked'].includes(s.state)) return { text: HEALTH[s.state], tone: 'warn' };
+  return used(s) >= 100 ? { text: 'Context full', tone: 'crit' } : null;
 }
+const running = s => (['working', 'stuck'].includes(s.state) ? 'Working' : s.state === 'benched' ? 'Benched' : 'Idle');
+const pills = s => {
+  const c = condition(s);
+  return `<span class="pill ${running(s) === 'Working' ? 'info' : 'neutral'}">${running(s)}</span>${c ? `<span class="pill ${c.tone}"><span class="dot ${c.tone}"></span>${c.text}</span>` : s.state === 'benched' ? '' : '<span class="pill ok">Healthy</span>'}`;
+};
+const bar = pct => `<div class="bar-track"><div class="bar-fill" data-width="${Math.min(pct * 0.88, 100)}" data-color="${pct >= 100 ? '#ef4444' : pct >= 80 ? '#f59e0b' : '#6366f1'}"></div><div class="bar-cap" title="The limit"></div></div>`;
+const face = (s, cls) => (picture(s.avatar) ? `<div class="${cls}" data-picture="${h(s.avatar)}"></div>` : `<div class="${cls}" data-color="${colorOf(s.role)}" aria-hidden="true">${h(initials(s.name))}</div>`);
+const nameOf = id => (id === HUMAN ? 'You' : id);
+const kindOf = m => (m.kind === 'ticket' ? 'ticket' : 'msg');
+const modelOf = s => s.model.split('/').pop();
+const chips = (name, options) => options.map(([id, label]) => `<button type="button" class="chip${filter[name] === id ? ' active' : ''}" id="${name}-${id}" data-filter="${name}" data-value="${id}" aria-pressed="${filter[name] === id}">${label}</button>`).join('');
 
-function drawMap(now) {
-  const all = stations(data, now), list = moves(data), links = lines(list, now);
-  const shown = $('show').value === 'all' ? all : active(all, links, now);
-  // Beside the desk, the map is as tall as the desk; stacked on a small screen, as tall as it needs.
-  const beside = $('desk').offsetTop === $('board').offsetTop;
-  const room = $('desk').offsetHeight - $('board').querySelector('.top').offsetHeight - 4;
-  const L = layout(shown, { minHeight: beside ? room * SIZE.width / $('map').clientWidth : 0 }), places = new Map(L.nodes.map(n => [n.id, n]));
-  const taken = [];
-  view = { all, list, links };
-  if (!all.some(s => s.id === selected)) selected = (shown.find(s => isTrouble(s.state)) || shown.find(s => s.state === 'working') || shown[0])?.id ?? null;
-  const focus = document.activeElement?.closest?.('.station')?.dataset.id;
-  $('map').innerHTML = `<svg viewBox="0 0 ${L.width} ${L.height}" role="group" aria-label="Agents and the work moving between them">
-    <defs><pattern id="squares" width="25" height="25" patternUnits="userSpaceOnUse"><path class="grid" d="M25 0H0V25"/></pattern></defs>
-    <rect width="${L.width}" height="${L.height}" fill="url(#squares)"/>
-    ${L.columns.map((c, i) => `${i % 2 ? '' : `<rect class="lane" x="${c.x - L.width / L.columns.length / 2}" width="${L.width / L.columns.length}" height="${L.height}"/>`}<text class="column" x="${c.x}" y="40">${c.name}</text>`).join('')}
-    ${links.map(l => line(l, places, L.height, taken)).join('')}${L.nodes.map(station).join('')}</svg>`;
-  if (focus) $('map').querySelector(`.station[data-id="${CSS.escape(focus)}"]`)?.focus();
-  const count = state => all.filter(s => s.state === state).length;
-  const bad = all.filter(s => isTrouble(s.state)).length;
-  $('tally').textContent = `${count('working')} working, ${count('idle')} idle, ${bad} need${bad === 1 ? 's' : ''} attention`;
-  // Only a hand-off that arrived since the last look gets a pulse; the first look is history.
-  if (seen) for (const m of list) if (!seen.has(m.id)) pulse(`${m.from}>${m.to}>${m.kind}`);
-  seen = new Set(list.map(m => m.id));
-}
-
-function pulse(key) {
-  const el = $('map').querySelector(`.line[data-key="${CSS.escape(key)}"]`);
-  if (!el) return;
-  el.classList.remove('run'); el.getBoundingClientRect(); el.classList.add('run');
-  setTimeout(() => el.classList.remove('run'), 1600);
-  if (calm.matches) return;
-  setTimeout(() => {
-    const to = $('map').querySelector(`.station[data-id="${CSS.escape(el.dataset.to)}"]`);
-    to?.classList.add('lit'); setTimeout(() => to?.classList.remove('lit'), 1100);
-  }, 1150);
-}
-
-function drawDesk(now) {
-  const s = view.all.find(x => x.id === selected);
-  if (!s) { $('desk').innerHTML = '<h2>No agent selected</h2><p>Pick one on the map to control it.</p>'; return; }
-  const held = document.activeElement?.id;
-  const last = view.list.find(m => m.to === s.id);
-  $('desk').innerHTML = `
-    <div class="who"><span class="state" data-trouble="${trouble(s.state)}">${HEALTH[s.state]}</span><h2>${h(s.name)}</h2>
-      <p>${h(s.role)} on ${h(s.model.split('/').pop())}</p><p>Last active ${h(ago(s.lastAt, now))}</p><button type="button" class="plain" id="do-read" data-do="read">Read its conversation</button></div>
-    <div class="dials"><div><span class="num">${Math.round(s.tokens / s.limit * 100)}%</span><small>of context used</small>
-      <meter min="0" max="${s.limit}" high="${s.limit * 0.85}" value="${s.tokens}" aria-label="Context used"></meter></div>
-      <div><span class="num">${s.today === null ? '–' : compact(s.today)}</span><small>${s.today === null ? 'tokens today not known' : 'new tokens today'}</small></div></div>
-    <div class="pad" role="group" aria-label="Controls for ${h(s.name)}">${PAD.map(b => button(b)).join('')}<div class="core-keys">${CORE.map(b => button(b)).join('')}</div></div>
-    <div class="keys">${KEYS.map(b => button(b.id === 'bench' && !s.on ? { ...b, label: 'Unbench' } : b, 'key')).join('')}</div>
-    <p id="answer" role="status"></p>`;
-  $('answer').textContent = answers.get(s.id) || (last ? `Working from: ${last.text}` : 'No hand-offs yet.');
-  if (held?.startsWith('do-')) $(held)?.focus();
-}
-
-function drawLists(now) {
+/** What needs a person, then agents in trouble that are not already in that list. */
+function queue() {
   const wait = needs(data).filter(n => !dismissed.has(n.id));
-  $('h-needs').textContent = wait.length ? `Needs you (${wait.length})` : 'Needs you';
-  $('needs').innerHTML = wait.length ? `<ul>${wait.map(n => `<li><p><b>${n.kind}</b>${n.agent ? ` ${n.kind === 'Undelivered' ? 'to' : 'from'} ${h(n.agent)}` : ''}<br>${h(n.text)}</p><button type="button" class="key" data-need="${h(n.id)}">${n.action}</button></li>`).join('')}</ul>` : '<p>Nothing is waiting for you.</p>';
-  $('done').innerHTML = did.length ? `<ul>${did.slice(0, 6).map(d => `<li><p><b data-ok="${d.ok}">${h(d.what)}</b><br>${h(d.result)}</p></li>`).join('')}</ul>` : '<p>Nothing yet.</p>';
-  const name = id => (id === HUMAN ? 'You' : id);
-  $('activity').innerHTML = view.list.length ? `<ul>${view.list.slice(0, 8).map(m => `<li><time datetime="${new Date(m.at).toISOString()}">${h(ago(m.at, now))}</time><span class="route">${h(name(m.from))} → ${h(name(m.to))}</span><p>${h(m.text)}</p></li>`).join('')}</ul>` : '<p class="none">No hand-offs yet.</p>';
+  const listed = new Set(wait.filter(n => n.kind === 'Blocked').map(n => n.agent));
+  const trouble = view.all.filter(s => condition(s) && !listed.has(s.id)).sort((a, b) => (condition(a).tone === 'crit' ? 0 : 1) - (condition(b).tone === 'crit' ? 0 : 1));
+  return [...wait.map(n => ({ need: n.id, agent: n.agent, tone: n.kind === 'Undelivered' ? 'crit' : 'warn', who: n.kind, reason: `${n.agent ? `${n.agent}: ` : ''}${n.text}` })),
+    ...trouble.map(s => ({ agent: s.id, tone: condition(s).tone, who: s.name, reason: condition(s).text === 'Context full' ? `${used(s)}% context` : condition(s).text }))];
+}
+
+function drawTriage() {
+  const list = queue();
+  put($('triage'), `<h2 class="triage-label">Needs you <span class="count-pill">${list.length}</span></h2>${list.map((c, i) => `<button type="button" class="triage-chip ${c.tone}${!c.need && c.agent === selected ? ' selected' : ''}" data-focus="chip-${h(c.need || c.agent)}" ${c.need ? `data-need="${h(c.need)}"` : `data-agent="${h(c.agent)}"`} title="${h(c.reason)}"><span class="dot ${c.tone}"></span><span>${h(c.who)}</span><span class="reason">${h(c.reason)}</span></button>`).join('') || '<span class="triage-none">Nothing is waiting for you.</span>'}<span class="triage-hint">Step through agents with <kbd>J</kbd> <kbd>K</kbd></span>`);
+}
+
+function card(s, near, now) {
+  const pct = used(s), last = view.list.find(m => m.to === s.id), out = view.list.find(m => m.from === s.id), c = condition(s);
+  return `<article class="card${s.id === selected ? ' selected' : ''}${near.has(s.id) || c ? '' : ' dim'}${c?.tone === 'crit' ? ' is-crit' : ''}${running(s) === 'Working' ? ' is-working' : ''}" role="button" tabindex="0" data-agent="${h(s.id)}" data-focus="card-${h(s.id)}" aria-pressed="${s.id === selected}" aria-label="${h(`${s.name}, ${s.role}, ${c?.text || running(s)}, ${pct}% of context used`)}">
+    <div class="card-top"><div class="card-id">${face(s, 'avatar')}<div><div class="card-name">${h(s.name)}</div><div class="card-role">${h(s.role)} · ${h(modelOf(s))}</div></div></div></div>
+    <div class="card-badges">${pills(s)}<span class="age">${s.lastAt ? h(ago(s.lastAt, now)) : ''}</span>${s.ticket ? `<span class="pill neutral mono" title="${h(s.ticket)}">${h(s.ticket.slice(0, 16))}${s.ticket.length > 16 ? '…' : ''}</span>` : ''}</div>
+    <p class="card-snippet">${h(last ? last.text : 'No hand-offs yet.')}</p>
+    <div class="mini-ctx"><div class="mini-ctx-meta${pct >= 100 ? ' crit' : ''}"><span>Context</span><span>${pct}%${pct >= 100 ? ' · over limit' : ''}</span></div>${bar(pct)}</div>
+    <div class="card-links"><span>${last ? `← ${h(nameOf(last.from))}` : ''}</span><span>${out ? `→ ${h(nameOf(out.to))}` : ''}</span></div></article>`;
+}
+
+function drawBoard(now) {
+  // Agents the selected one is trading work with stay bright; the rest step back.
+  const near = new Set([selected, ...view.links.filter(l => l.from === selected || l.to === selected).flatMap(l => [l.from, l.to])]);
+  put($('show-chips'), chips('show', [['active', 'Active today'], ['all', 'Everyone']]));
+  $('tally').textContent = `${view.all.filter(s => running(s) === 'Working').length} working, ${view.all.filter(s => s.state === 'idle').length} idle`;
+  put($('board'), COLUMNS.map(col => {
+    const list = view.shown.filter(s => s.column === col.id);
+    return `<div class="lane"><h2 class="lane-head"><span>${col.name}</span><span class="lane-count">${list.length}</span></h2>${list.map(s => card(s, near, now)).join('') || '<p class="lane-empty">Nobody active</p>'}</div>`;
+  }).join(''));
+}
+
+function drawTopology() {
+  put($('topo-chips'), chips('topo', [['all', 'All flows'], ['ticket', '<span class="dot info"></span>Tickets'], ['msg', '<span class="dot msg"></span>Messages']]) + (SAMPLE ? '<button type="button" class="chip primary" id="simulate">Simulate a hand-off</button>' : ''));
+  const links = view.links.filter(l => filter.topo === 'all' || kindOf(l) === filter.topo);
+  const box = $('topo').getBoundingClientRect();
+  const L = layout(view.shown, { minHeight: box.width ? box.height / box.width * SIZE.width : 0 }), places = new Map(L.nodes.map(n => [n.id, n]));
+  const touches = l => l.from === selected || l.to === selected, near = new Set([selected, ...links.filter(touches).flatMap(l => [l.from, l.to])]), taken = [];
+  const edges = links.map(l => {
+    const a = places.get(l.from), b = places.get(l.to);
+    if (!a || !b) return '';
+    const c = curve(a, b, l.kind, { others: L.nodes.filter(n => n !== a && n !== b), height: L.height, taken }), kind = kindOf(l);
+    return { hot: touches(l), html: `<path class="t-edge ${kind}${kind === 'msg' ? ' dash' : ''}${touches(l) ? ' hot' : ' dim'}" data-key="${h(l.key)}" d="${c.d}" marker-end="url(#ar-${kind})"><title>${h(`${nameOf(l.from)} to ${nameOf(l.to)}: ${l.text}`)}</title></path>` };
+  }).filter(Boolean).sort((a, b) => a.hot - b.hot);
+  put($('topo'), `<svg viewBox="0 0 ${L.width} ${L.height}" role="group" aria-label="Agents and the work moving between them"><defs>${[['ticket', '#38bdf8'], ['msg', '#a78bfa']].map(([k, c]) => `<marker id="ar-${k}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1.3 8.8 5 0 8.7z" fill="${c}"/></marker>`).join('')}</defs>
+    ${L.columns.map(c => `<text class="t-col" x="${c.x}" y="26">${c.name}</text>`).join('')}<g id="edges">${edges.map(e => e.html).join('')}</g>
+    ${L.nodes.map(n => {
+      const x = n.x - SIZE.w / 2, y = n.y - SIZE.h / 2, you = n.state === 'you', c = you ? null : condition(n);
+      const cls = `t-node${near.has(n.id) || c ? '' : ' dim'}${n.id === selected ? ' selected' : ''}${c?.tone === 'crit' ? ' crit' : ''}`;
+      const name = n.name.length > 16 ? `${n.name.slice(0, 15)}…` : n.name;
+      return `<g class="${cls}" ${you ? '' : `role="button" tabindex="0" data-agent="${h(n.id)}" data-focus="node-${h(n.id)}"`} aria-label="${h(you ? 'You' : `${n.name}, ${n.role}, ${c?.text || running(n)}`)}"><rect x="${x}" y="${y}" width="${SIZE.w}" height="${SIZE.h}" rx="11"/>
+        <circle cx="${x + 16}" cy="${n.y - 9}" r="4" fill="${you ? '#eef1f6' : c ? (c.tone === 'crit' ? '#ef4444' : '#f59e0b') : running(n) === 'Working' ? '#38bdf8' : '#22c55e'}"/>
+        <text class="t-name" x="${x + 27}" y="${n.y - 4}">${h(name)}</text><text class="t-sub" x="${x + 14}" y="${n.y + 16}">${you ? 'Requests, answers' : h(`${c?.text || running(n)} · ${used(n)}%`)}</text></g>`;
+    }).join('')}</svg>`);
+}
+
+const clock = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+function drawActivity(now) {
+  const rows = [
+    ...view.list.map(m => ({ at: m.at, kind: kindOf(m), route: `${nameOf(m.from)} → ${nameOf(m.to)}`, text: m.text, agent: m.to === HUMAN ? m.from : m.to })),
+    ...view.all.filter(condition).map(s => ({ at: s.lastAt || now, kind: 'alert', route: s.name, text: condition(s).text === 'Context full' ? `Context is ${used(s)}% of its limit. Clear it before its next task.` : HEALTH[s.state], agent: s.id })),
+    ...did.map(d => ({ at: d.at, kind: 'you', route: 'You', text: `${d.what}: ${d.result}`, agent: d.agent, bad: !d.ok })),
+  ].filter(r => filter.act === 'all' || r.kind === filter.act).sort((a, b) => b.at - a.at).slice(0, 200);
+  put($('act-chips'), chips('act', [['all', 'All'], ['ticket', 'Tickets'], ['msg', 'Messages'], ['alert', 'Alerts'], ['you', 'You did']]));
+  $('act-count').textContent = `${rows.length} ${rows.length === 1 ? 'event' : 'events'}`;
+  const word = { ticket: ['info', 'ticket'], msg: ['neutral', 'message'], alert: ['crit', 'alert'], you: ['ok', 'you'] };
+  put($('activity'), rows.map((r, i) => `<div class="act-row" role="button" tabindex="0" data-agent="${h(r.agent || '')}" data-focus="row-${i}"><time class="act-time" datetime="${new Date(r.at).toISOString()}" title="${h(ago(r.at, now))}">${now - r.at > 86400_000 ? h(ago(r.at, now)) : clock(r.at)}</time><span><span class="pill ${r.bad ? 'crit' : word[r.kind][0]}">${word[r.kind][1]}</span></span><span class="act-route">${h(r.route)}</span><span class="act-msg" title="${h(r.text)}">${h(r.text)}</span></div>`).join('') || '<p class="act-row">Nothing yet.</p>');
+}
+
+function drawInspector(now) {
+  const s = agentNow(selected);
+  if (!s) { put($('insp-head'), '<h2 class="insp-name">No agent selected</h2><p class="insp-sub">Pick one to control it.</p>'); put($('insp-feed'), ''); put($('dock'), ''); return; }
+  const pct = used(s), full = pct >= 100, said = answers.get(s.id), list = view.list.filter(m => m.from === s.id || m.to === s.id).slice(0, 8);
+  put($('insp-head'), `<div class="insp-title-row"><div class="insp-identity">${face(s, 'insp-avatar')}<div><h2 class="insp-name">${h(s.name)}</h2><div class="insp-sub">${h(s.role)} · ${h(modelOf(s))} · ${h(ago(s.lastAt, now))}</div></div></div></div>
+    <div class="card-badges">${pills(s)}<span class="pill neutral">${COLUMNS.find(c => c.id === s.column).name}</span></div>
+    <div class="kpi-grid"><div class="kpi"><span class="kpi-label">Context used</span><span class="kpi-val${full ? ' crit' : pct >= 80 ? ' warn' : ''}">${pct}%</span>${bar(pct)}<span class="kpi-foot">${full ? `<strong>${pct - 100}% over the limit</strong>` : `of ${compact(s.limit)} tokens`}</span></div>
+      <div class="kpi"><span class="kpi-label">New tokens today</span><span class="kpi-val">${s.today === null ? '–' : compact(s.today)}</span><span class="kpi-foot">${s.today === null ? 'not known' : 'from Token Ledger'}</span></div></div>`);
+  put($('insp-feed'), `<div class="section-kicker"><span>Recent work</span><button type="button" class="link" id="do-read" data-do="read">Read its conversation</button></div>
+    ${said ? `<div class="ev-item reply"><div class="ev-top"><span>${said.waiting ? 'You asked' : 'Latest reply'}</span><span>${clock(said.at)}</span></div><div class="ev-text" id="answer">${h(said.text)}</div></div>` : ''}
+    ${list.map(m => `<div class="ev-item"><div class="ev-top"><span>${m.from === s.id ? `→ ${h(nameOf(m.to))}` : `← ${h(nameOf(m.from))}`}</span><span>${h(ago(m.at, now))}</span></div><div class="ev-text">${h(m.text)}</div></div>`).join('') || '<p class="sub-note">No hand-offs yet.</p>'}`);
+  put($('dock'), ['Quick ask', 'Interact', 'Lifecycle'].map(group => `<div class="action-group"><div class="section-kicker"><span>${group}</span></div><div class="action-grid${group === 'Quick ask' ? ' quad' : ''}">${ACTIONS.filter(a => a.group === group).map(a => `<button type="button" class="act-btn ${a.cls || ''}${a.id === 'clear' && full ? ' recommended' : ''}" id="do-${a.id}" data-do="${a.id}" aria-keyshortcuts="${a.k}" ${lights.has(`${s.id}:${a.id}`) ? `data-state="${lights.get(`${s.id}:${a.id}`)}"` : ''}><span>${a.id === 'bench' && !s.on ? 'Unbench' : a.label}</span><kbd>${a.k}</kbd></button>`).join('')}</div></div>`).join(''));
 }
 
 let down = false;
@@ -136,36 +166,61 @@ addEventListener('pointerdown', () => { down = true; });
 addEventListener('pointerup', () => { setTimeout(() => { down = false; }, 0); });
 addEventListener('pointercancel', () => { down = false; });
 function draw() {
+  // A redraw between mouse down and mouse up would swallow the click.
   if (down) return void setTimeout(draw, 150);
-  const now = Date.now();
-  if (!view) { drawMap(now); drawDesk(now); } // the desk's height sets the map's
-  drawMap(now); drawDesk(now); drawLists(now);
+  const now = Date.now(), all = stations(data, now), list = moves(data), links = lines(list, now);
+  view = { all, list, links, shown: filter.show === 'all' ? all : active(all, links, now) };
+  if (!all.some(s => s.id === selected)) selected = (view.shown.find(condition) || view.shown.find(s => s.state === 'working') || view.shown[0] || all[0])?.id ?? null;
+  for (const t of document.querySelectorAll('.tab')) { t.classList.toggle('active', t.dataset.view === page); t.setAttribute('aria-pressed', t.dataset.view === page); }
+  for (const v of VIEWS) $(`view-${v}`).classList.toggle('active', v === page);
+  drawTriage(); drawInspector(now);
+  if (page === 'board') drawBoard(now); else if (page === 'topology') drawTopology(); else drawActivity(now);
+  // Only a hand-off that arrived since the last look gets a pulse; the first look is history.
+  if (seen) for (const m of list) if (!seen.has(m.id)) pulse(m);
+  seen = new Set(list.map(m => m.id));
+}
+
+function pulse(m) {
+  if (calm.matches) return;
+  if (page === 'topology') {
+    const line = $('topo').querySelector(`.t-edge[data-key="${CSS.escape(`${m.from}>${m.to}>${m.kind}`)}"]`);
+    if (!line) return;
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p.setAttribute('class', 't-pulse'); p.setAttribute('pathLength', '100'); p.setAttribute('d', line.getAttribute('d'));
+    line.after(p); setTimeout(() => p.remove(), 1500);
+  } else if (page === 'board') {
+    const el = $('board').querySelector(`[data-agent="${CSS.escape(m.to)}"]`);
+    el?.classList.add('lit'); setTimeout(() => el?.classList.remove('lit'), 1200);
+  }
 }
 
 async function refresh() {
   if (SAMPLE) {
     const { sample } = await import('./controller-sample.js');
     if (!data.agents) data = sample();
+    $('connection').textContent = 'Sample data, nothing is sent';
   } else {
     const health = await load('/api/health'), c = connectionText(health);
-    $('connection').dataset.state = c.state; $('connection').textContent = c.text;
     const got = await Promise.all(Object.entries(SOURCES).map(async ([n, path]) => [n, await load(path)]));
     errors = got.filter(([, r]) => r.error).map(([n]) => n);
     // A failed read keeps the last good rows, so a blip does not empty the board.
     for (const [n, r] of got) if (r.data) data[n] = r.data;
-    if (c.state === 'online' && errors.length) $('connection').textContent += ` · could not read ${errors.join(', ')}`;
+    const part = c.state === 'online' && errors.length;
+    $('api-dot').className = `dot ${c.state !== 'online' ? 'crit' : part ? 'warn' : 'ok'}`;
+    $('connection').textContent = part ? `Connected, but could not read ${errors.join(', ')}` : c.text;
+    $('connection').title = $('connection').textContent;
   }
   draw();
 }
 
 let timer = null;
-function say(text) { $('said').textContent = text; clearTimeout(timer); timer = setTimeout(() => { $('said').textContent = ''; }, 3500); }
+function say(text) { $('said').textContent = text; $('said').classList.add('show'); clearTimeout(timer); timer = setTimeout(() => $('said').classList.remove('show'), 3500); }
 const agentNow = id => view.all.find(s => s.id === id);
-const answer = (agent, text) => { answers.set(agent, text); if (agent === selected && $('answer')) $('answer').textContent = text; };
+const answer = (agent, text, waiting = false) => { answers.set(agent, { text, waiting, at: Date.now() }); if (agent === selected) draw(); };
 function light(key, state) {
   if (state) lights.set(key, state); else lights.delete(key);
-  const [agent, id] = [key.slice(0, key.lastIndexOf(':')), key.slice(key.lastIndexOf(':') + 1)];
-  if (agent === selected && $(`do-${id}`)) { if (state) $(`do-${id}`).dataset.state = state; else delete $(`do-${id}`).dataset.state; }
+  const agent = key.slice(0, key.lastIndexOf(':'));
+  if (agent === selected) draw();
 }
 
 /** Send requests in order, stopping at the first failure. Lights the button and writes down the result. */
@@ -176,12 +231,11 @@ async function run(what, agent, id, requests) {
   let r = { ok: true, body: {} };
   for (const q of requests) { r = SAMPLE ? { ok: true, body: {}, sample: true } : await A.send(q); if (!r.ok) break; }
   const result = r.sample ? 'Sample only: nothing was sent.' : r.ok ? 'Done' : r.error;
-  did.unshift({ what, ok: r.ok, result });
+  did.unshift({ what, ok: r.ok, result, agent: agent === 'fleet' ? null : agent, at: Date.now() });
   light(key, r.ok ? 'done' : 'error');
   setTimeout(() => light(key, null), r.ok ? 1500 : 5000);
   say(r.ok ? (r.sample ? result : `${what}: done`) : `${what}: ${result}`);
-  drawLists(Date.now());
-  if (!SAMPLE) refresh();
+  if (SAMPLE) draw(); else refresh();
   return r;
 }
 
@@ -200,7 +254,7 @@ async function talk(what, s, id, requests) {
   const r = await run(what, s.id, id, requests);
   if (!r) return;
   const launch = A.launchOf(r.body);
-  answer(s.id, r.sample ? 'Sample only: nothing was sent.' : !r.ok ? r.error : launch ? 'Sent. Waiting for its reply…' : 'Sent.');
+  answer(s.id, r.sample ? 'Sample only: nothing was sent.' : !r.ok ? r.error : launch ? 'Sent. Waiting for its reply…' : 'Sent.', true);
   if (launch) reply(s.id, launch);
 }
 
@@ -287,7 +341,7 @@ async function newTicket() {
   if (a) await run('New ticket', 'fleet', 'ticket', [A.newTicket(a.values)]);
 }
 
-const dismiss = id => { dismissed.add(id); localStorage.setItem('dismissed', JSON.stringify([...dismissed].slice(-300))); drawLists(Date.now()); };
+const dismiss = id => { dismissed.add(id); localStorage.setItem('dismissed', JSON.stringify([...dismissed].slice(-300))); draw(); };
 async function handle(id) {
   const n = needs(data).find(x => x.id === id);
   if (!n) return;
@@ -317,35 +371,86 @@ async function handle(id) {
   }
 }
 
-function press(el) {
-  if (el.id === 'new-ticket') return newTicket();
-  if (el.dataset.need) return handle(el.dataset.need);
-  const s = agentNow(selected);
-  if (s && DO[el.dataset.do]) return DO[el.dataset.do](s);
-}
-/** Sample mode: replay a hand-off now and then, so the movement can be judged. */
-function rehearse() {
-  let i = 0;
-  setInterval(() => { if (!document.hidden && view?.links.length) pulse(view.links[i++ % view.links.length].key); }, 2600);
-}
+function pick(id) { if (view.all.some(s => s.id === id)) { selected = id; draw(); } }
+function show(name) { page = name; history.replaceState(null, '', `#${name}`); draw(); }
+const act = id => { const s = agentNow(selected); if (s && DO[id]) DO[id](s); };
 
-function choose(target) {
-  const s = target.closest('.station[role="button"]'), l = target.closest('.line');
-  if (s) { selected = s.dataset.id; draw(); return true; }
-  if (l) { const hit = view.links.find(x => x.key === l.dataset.key); if (hit) say(`${hit.kind === 'ticket' ? 'Ticket' : 'Message'}: ${hit.text} (${ago(hit.at, Date.now())})`); pulse(l.dataset.key); return true; }
-  return false;
+/* The right-click wheel: the four things most often wanted, around the pointer. */
+const WHEEL = [['status', 185], ['eta', 275], ['stuck', 5], ['clear', 95]];
+function openWheel(x, y) {
+  const at = (r, deg) => [100 + r * Math.cos(deg * Math.PI / 180), 100 + r * Math.sin(deg * Math.PI / 180)].map(v => v.toFixed(1)).join(' ');
+  $('radial').innerHTML = `<svg viewBox="0 0 200 200">${WHEEL.map(([id, a]) => {
+    const [tx, ty] = at(65, a + 40).split(' ');
+    return `<g class="radial-item" role="button" tabindex="0" data-do="${id}"><path d="M${at(92, a)}A92 92 0 0 1 ${at(92, a + 80)}L${at(38, a + 80)}A38 38 0 0 0 ${at(38, a)}Z"/><text x="${tx}" y="${Number(ty) + 4}">${ACTIONS.find(b => b.id === id).label}</text></g>`;
+  }).join('')}<circle class="radial-hub" cx="100" cy="100" r="34"/><text class="radial-name" x="100" y="104">${h(initials(agentNow(selected).name))}</text></svg>`;
+  $('radial').style.left = `${Math.max(105, Math.min(innerWidth - 105, x))}px`;
+  $('radial').style.top = `${Math.max(105, Math.min(innerHeight - 105, y))}px`;
+  $('radial').classList.add('open');
+  $('radial').querySelector('.radial-item').focus({ preventScroll: true });
 }
-$('map').addEventListener('click', e => choose(e.target));
-$('map').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && choose(e.target)) e.preventDefault(); });
-document.addEventListener('click', e => { const b = e.target.closest('[data-do], [data-need], #new-ticket'); if (b) press(b); });
-document.addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.target.closest('input, textarea, select, dialog')) return;
-  const b = [...PAD, ...CORE, ...KEYS].find(x => x.k === e.key.toUpperCase());
-  if (b) $(`do-${b.id}`)?.click();
+const closeWheel = () => $('radial').classList.remove('open');
+
+/* The palette */
+let found = [], at = 0;
+function search() {
+  const q = $('palette-input').value.trim().toLowerCase(), s = agentNow(selected);
+  found = [
+    ...view.all.map(a => ({ label: a.name, hint: condition(a)?.text || a.role, run: () => pick(a.id) })),
+    ...(s ? ACTIONS.map(a => ({ label: `${a.id === 'bench' && !s.on ? 'Unbench' : a.label} ${s.name}`, hint: a.k, run: () => act(a.id) })) : []),
+    { label: 'New ticket', hint: 'T', run: newTicket },
+    ...VIEWS.map((v, i) => ({ label: `Go to ${v}`, hint: String(i + 1), run: () => show(v) })),
+  ].filter(e => !q || `${e.label} ${e.hint}`.toLowerCase().includes(q)).slice(0, 40);
+  at = Math.max(0, Math.min(at, found.length - 1));
+  $('palette-list').innerHTML = found.map((e, i) => `<button type="button" class="pal-row" tabindex="-1" data-row="${i}" aria-selected="${i === at}"><span>${h(e.label)}</span><kbd>${h(e.hint)}</kbd></button>`).join('') || '<p class="lane-empty">No match.</p>';
+  $('palette-list').querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+}
+function openPalette() { $('palette-input').value = ''; at = 0; $('palette').showModal(); search(); }
+function choose(i) { const e = found[i]; $('palette').close(); e?.run(); }
+$('palette-input').addEventListener('input', () => { at = 0; search(); });
+$('palette').addEventListener('keydown', e => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % (found.length || 1); search(); }
+  if (e.key === 'Enter') { e.preventDefault(); choose(at); }
 });
-$('show').addEventListener('change', draw);
+
+document.addEventListener('click', e => {
+  const on = sel => e.target.closest(sel);
+  const doing = on('[data-do]'), need = on('[data-need]'), row = on('[data-row]'), chip = on('[data-filter]'), tab = on('[data-view]'), agent = on('[data-agent]');
+  closeWheel();
+  if (e.target === $('palette')) return $('palette').close();
+  if (doing) return act(doing.dataset.do);
+  if (need) return handle(need.dataset.need);
+  if (row) return choose(Number(row.dataset.row));
+  if (chip) { filter[chip.dataset.filter] = chip.dataset.value; return draw(); }
+  if (tab) return show(tab.dataset.view);
+  if (on('#new-ticket')) return newTicket();
+  if (on('#open-palette')) return openPalette();
+  if (on('#simulate')) return pulse(view.links[Math.floor(Math.random() * view.links.length)]);
+  if (!agent) return;
+  pick(agent.dataset.agent);
+  // On a narrow screen the controls sit below the board, so go to them.
+  if (matchMedia('(max-width: 1060px)').matches) document.querySelector('.inspector').scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth' });
+});
+document.addEventListener('contextmenu', e => {
+  const agent = e.target.closest('.card[data-agent], .t-node[data-agent]');
+  if (!agent) return;
+  e.preventDefault(); down = false; pick(agent.dataset.agent); openWheel(e.clientX, e.clientY);
+});
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); return $('palette').open ? $('palette').close() : document.querySelector('dialog[open]') || openPalette(); }
+  if (e.key === 'Escape') closeWheel();
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || document.querySelector('dialog[open]') || e.target.closest?.('input, textarea, select')) return;
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[role="button"]')) { e.preventDefault(); return e.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
+  const k = e.key.toUpperCase();
+  if (VIEWS[Number(k) - 1]) return show(VIEWS[Number(k) - 1]);
+  if (k === 'T') return newTicket();
+  if (k === 'J' || k === 'K') {
+    const ids = [...new Set([...queue().map(c => c.agent), ...view.shown.map(s => s.id)])].filter(id => agentNow(id)), i = ids.indexOf(selected);
+    return pick(ids[(i + (k === 'J' ? 1 : -1) + ids.length) % ids.length]);
+  }
+  const a = ACTIONS.find(x => x.k === k);
+  if (a) { closeWheel(); act(a.id); }
+});
 addEventListener('resize', () => { if (view) draw(); });
 
-if (SAMPLE) { $('sample').hidden = false; $('connection').textContent = 'Sample team'; }
 await refresh();
-if (SAMPLE) rehearse(); else setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+if (!SAMPLE) setInterval(() => { if (!document.hidden) refresh(); }, 5000);

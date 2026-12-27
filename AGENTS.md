@@ -10,6 +10,6 @@ Web page for watching and controlling a fleet team. Node 22+, no npm dependencie
 2. A new proxied read goes in `ROUTES` (`server.mjs`) and `CONTRACT` (`scripts/check-fleet.mjs`). A new write goes in `WRITES` with only the fields it needs, and its request in `public/controller-actions.js`.
 3. Escape everything that came from an agent before it reaches HTML.
 4. Never test by messaging, stopping or clearing live agents. Use `/?sample` or a fake fleet-api.
-5. Red and amber mean trouble (or Stop). Things move only when something really happened.
+5. Red and amber mean trouble (or Stop). The page policy blocks `style` attributes: use a class, or `data-width` / `data-color` / `data-picture` through `put()`.
 
 `public/controller-map.js` turns fleet data into the map (pure functions); `public/controller.js` draws it.
