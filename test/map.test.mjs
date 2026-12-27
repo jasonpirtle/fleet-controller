@@ -1,0 +1,59 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { HUMAN, active, curve, layout, lines, moves, needs, stations } from '../public/controller-map.js';
+import { sample } from '../public/controller-sample.js';
+
+const now = Date.parse('2026-12-27T12:00:00Z');
+const data = sample(now);
+const state = (extra, agent = {}) => stations({ agents: [{ agent: 'a', roles: [{ role: 'be', enabled: true }], lane_up: true, ...agent }], ...extra }, now)[0].state;
+const row = (idle, min) => ({ context: [{ agent: 'a', idle, last_at: new Date(now - min * 60_000).toISOString(), tokens: 1, limit: 2 }] });
+
+test('health says what is wrong, worst first', () => {
+  assert.equal(state({}), 'idle');
+  assert.equal(state(row(false, 1)), 'working');
+  assert.equal(state(row(false, 11)), 'stuck');
+  assert.equal(state({ tickets: [{ id: 't', state: 'blocked', hops: [{ agent: 'a' }] }] }), 'blocked');
+  assert.equal(state({ ...row(true, 1), drivers: [{ sessions: [{ agent: 'a', state: 'error' }] }] }), 'failed');
+  assert.equal(state(row(false, 1), { lane_up: false }), 'down');
+  assert.equal(state({}, { roles: [{ role: 'be', enabled: false }] }), 'benched');
+});
+
+test('ticket stages and messages both become moves, newest first', () => {
+  const list = moves(data);
+  assert.deepEqual(list.map(m => m.at), list.map(m => m.at).toSorted((a, b) => b - a));
+  assert.ok(list.some(m => m.kind === 'ticket' && m.from === HUMAN && m.to === 'opencode-pm'));
+  assert.ok(list.some(m => m.kind === 'message' && m.from === 'opencode' && m.to === 'anvil'));
+  assert.deepEqual(moves({ handshakes: [{ msg_id: 'x', sender: null, recipient: 'pt', created_at: 0 }] }), []);
+});
+
+test('repeat hand-offs share one line, and old ones drop off', () => {
+  const m = (id, hours) => ({ id, kind: 'message', from: 'a', to: 'b', at: now - hours * 3600_000 });
+  const [only, ...rest] = lines([m(1, 1), m(2, 2), m(3, 30)], now);
+  assert.equal(rest.length, 0);
+  assert.equal(only.count, 2);
+});
+
+test('the tray lists approvals, blocked tickets, questions and lost messages', () => {
+  assert.deepEqual(needs(data).map(n => n.kind), ['Approval', 'Blocked', 'Question']);
+  assert.equal(needs({ handshakes: [{ msg_id: 'm', recipient: 'pt', state: 'dead', topic: 't' }] })[0].kind, 'Undelivered');
+});
+
+test('every station has its own place inside the map', () => {
+  const list = stations(data, now);
+  const L = layout(active(list, lines(moves(data), now), now));
+  assert.equal(new Set(L.nodes.map(n => `${n.x},${n.y}`)).size, list.length + 1);
+  for (const n of L.nodes) assert.ok(n.x > 0 && n.x < L.width && n.y > 40 && n.y < L.height);
+  assert.match(curve(L.nodes[0], L.nodes[1]).d, /^M[-\d.]+ [-\d.]+Q/);
+});
+
+test('the person is not also an agent, and unknown usage is not zero', () => {
+  const list = stations({ agents: [{ agent: HUMAN, roles: [] }, { agent: 'a', roles: [] }] }, now);
+  assert.deepEqual(list.map(s => [s.id, s.today]), [['a', null]]);
+});
+
+test('lines both ways between two agents do not lie on each other', () => {
+  const a = { x: 100, y: 300 }, b = { x: 700, y: 300 }, middle = { x: 400, y: 300 }, taken = [];
+  curve(a, b, 'message', { others: [middle], height: 600, taken });
+  curve(b, a, 'message', { others: [middle], height: 600, taken });
+  assert.ok(Math.hypot(taken[0].x - taken[1].x, taken[0].y - taken[1].y) >= 45);
+});

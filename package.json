@@ -1,0 +1,14 @@
+{
+  "name": "fleet-controller",
+  "version": "0.1.0",
+  "description": "See a fleet team at work and control it, over fleet-api.",
+  "type": "module",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "check:fleet": "node scripts/check-fleet.mjs"
+  }
+}
