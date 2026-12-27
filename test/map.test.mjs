@@ -57,3 +57,11 @@ test('lines both ways between two agents do not lie on each other', () => {
   curve(b, a, 'message', { others: [middle], height: 600, taken });
   assert.ok(Math.hypot(taken[0].x - taken[1].x, taken[0].y - taken[1].y) >= 45);
 });
+
+test('a benched agent keeps its role, so it can be brought back', () => {
+  const of = roles => stations({ agents: [{ agent: 'a', roles }] }, now)[0];
+  const off = of([{ role: 'pt', enabled: false }]);
+  assert.deepEqual([off.role, off.column, off.on, off.state], ['pt', of([{ role: 'pt', enabled: true }]).column, false, 'benched']);
+  const part = of([{ role: 'pt', enabled: false }, { role: 'be', enabled: true }]);
+  assert.deepEqual([part.role, part.on, part.roles], ['be', true, [{ role: 'pt', on: false }, { role: 'be', on: true }]]);
+});

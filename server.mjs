@@ -36,7 +36,9 @@ export const ROUTES = new Map([
 const AVATAR = /^\/avatars\/[A-Za-z0-9][\w-]{0,63}\.(?:jpe?g|png|webp)$/;
 // One path part: a plain name or id, never "." or "..", and nothing encoded except the ":" in a lane's session id.
 const N = '([A-Za-z0-9](?:[\\w.-]|%3A|:){0,127})';
-const route = (method, page, fleet, fields = null) => ({ method, page: new RegExp(`^${page.replaceAll(':n', N)}$`), fleet, fields });
+const route = (method, page, fleet, fields = null, check = null) => ({ method, page: new RegExp(`^${page.replaceAll(':n', N)}$`), fleet, fields, check });
+// A profile write may change the model and nothing else.
+const onlyModel = ({ set }) => (set && typeof set === 'object' && Object.keys(set).join() === 'model' && typeof set.model === 'string' ? null : 'only the model can be set');
 const READS = [
   route('GET', '/api/launches/:n', '/launches/$1'),
   route('GET', '/api/agents/:n/profile', '/agents/$1/profile'),
@@ -47,7 +49,7 @@ export const WRITES = [
   route('POST', '/api/agents/:n/inbox', '/agents/$1/inbox', ['text', 'from', 'track', 'delivery', 'needs', 'topic']),
   route('POST', '/api/agents/:n/ensure', '/agents/$1/inbox/ensure', []),
   route('POST', '/api/agents/:n/clear', '/agents/$1/inbox/clear', []),
-  route('PATCH', '/api/agents/:n/profile', '/agents/$1/profile', ['version', 'set', 'by']),
+  route('PATCH', '/api/agents/:n/profile', '/agents/$1/profile', ['version', 'set', 'by'], onlyModel),
   route('PUT', '/api/agents/:n/roles/:n', '/agents/$1/roles/$2', ['version', 'enabled', 'by']),
   route('POST', '/api/sessions/:n/interrupt', '/sessions/$1/interrupt', []),
   route('POST', '/api/sessions/:n/model', '/sessions/$1/model', ['model']),
@@ -59,13 +61,13 @@ export const WRITES = [
 ];
 const match = (list, method, pathname) => {
   const hit = list.find(r => r.method === method && r.page.test(pathname));
-  return hit ? { path: pathname.replace(hit.page, hit.fleet), fields: hit.fields } : null;
+  return hit ? { path: pathname.replace(hit.page, hit.fleet), fields: hit.fields, check: hit.check } : null;
 };
 export const upstreamFor = pathname => ROUTES.get(pathname) || (AVATAR.test(pathname) ? pathname : null) || match(READS, 'GET', pathname)?.path || null;
 const MAX_BODY = 256 * 1024;
 
 /** The body of a write, checked. Throws {status, message}. */
-async function writeBody(req, fields) {
+async function writeBody(req, { fields, check }) {
   const refuse = (status, message) => Object.assign(new Error(message), { status });
   // The page's own origin only: another site open in the same browser must not press these buttons.
   if (req.headers.origin !== `http://${req.headers.host}`) throw refuse(403, 'unexpected origin');
@@ -78,6 +80,8 @@ async function writeBody(req, fields) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw refuse(400, 'send a JSON object');
   const extra = Object.keys(body).filter(k => !fields.includes(k));
   if (extra.length) throw refuse(400, `unexpected field: ${extra.join(', ')}`);
+  const wrong = check?.(body);
+  if (wrong) throw refuse(400, wrong);
   return JSON.stringify(body);
 }
 
@@ -124,7 +128,7 @@ export function createController({ fleetUrl, timeoutMs = 10_000, writeTimeoutMs 
       const write = match(WRITES, req.method, pathname);
       if (!write) return json(res, 405, { error: 'not something the controller can do' });
       let body;
-      try { body = await writeBody(req, write.fields); }
+      try { body = await writeBody(req, write); }
       catch (e) { res.setHeader('connection', 'close'); return json(res, e.status || 400, { error: e.message }); }
       return relay(res, write.path, writeTimeoutMs, { method: req.method, headers: { 'content-type': 'application/json' }, body });
     }

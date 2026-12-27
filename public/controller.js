@@ -317,11 +317,21 @@ const DO = {
     if (r?.ok && !r.sample) answer(s.id, r.body.cleared ? 'Cleared. Its next message starts fresh.' : r.body.pending ? 'It is busy. It will be cleared when this turn ends.' : `Not cleared: ${r.body.reason || 'already fresh'}.`);
   },
   async bench(s) {
-    const a = await ask({ title: `${s.on ? 'Bench' : 'Unbench'} ${s.name}?`, text: s.on ? `It stops being picked for ${s.role} work until you bring it back. A turn already running is not stopped.` : `It can be picked for ${s.role} work again.`, actions: [{ id: 'go', label: s.on ? 'Bench it' : 'Bring it back', tone: s.on ? 'stop' : 'go' }] });
+    if (!s.roles.length) return say(`${s.name} has no role to bench.`);
+    const many = s.roles.length > 1, mixed = s.on && s.roles.some(r => !r.on);
+    const off = { id: 'off', label: 'Bench it', tone: 'stop' }, back = { id: 'on', label: 'Bring it back', tone: 'go' };
+    const a = await ask({
+      title: `${s.on ? 'Bench' : 'Unbench'} ${s.name}?`,
+      text: s.on ? `A benched agent stops being picked for ${many ? 'that role' : `${s.role} work`} until you bring it back. A turn already running is not stopped.` : `It can be picked for ${many ? 'that role' : `${s.role} work`} again.`,
+      fields: many ? [{ id: 'role', label: 'Role', type: 'select', value: s.role, options: s.roles.map(r => ({ value: r.role, label: `${r.role} (${r.on ? 'active' : 'benched'})` })) }] : [],
+      actions: mixed ? [off, back] : [s.on ? off : back],
+    });
     if (!a) return;
+    const role = many ? a.values.role : s.role, enabled = a.action === 'on';
+    if (s.roles.find(r => r.role === role).on === enabled) return say(`${s.name} is already ${enabled ? 'active' : 'benched'} for ${role}.`);
     const roles = SAMPLE ? { ok: true, body: { version: '' } } : await A.send({ method: 'GET', path: '/api/roles' });
     if (!roles.ok) return say(`Could not read the roles: ${roles.error}`);
-    await run(`${s.on ? 'Bench' : 'Unbench'} ${s.name}`, s.id, 'bench', [A.bench(s.id, s.role, roles.body.version, !s.on)]);
+    await run(`${enabled ? 'Unbench' : 'Bench'} ${s.name}${many ? ` (${role})` : ''}`, s.id, 'bench', [A.bench(s.id, role, roles.body.version, enabled)]);
   },
   async read(s) {
     if (!s.session) return say(`${s.name} has no conversation yet.`);
