@@ -4,7 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ALLOWED_INBOX_SESSION, createNotifier } from './notifier.mjs';
+import { createNotifier } from './notifier.mjs';
 
 const PUBLIC = fileURLToPath(new URL('./public/', import.meta.url));
 const HTML = 'text/html; charset=utf-8', JS = 'text/javascript; charset=utf-8', CSS = 'text/css; charset=utf-8';
@@ -122,17 +122,22 @@ export function createController({
 
   async function verifyInboxDelete(req, pathname) {
     if (req.headers.origin !== `http://${req.headers.host}`) return { status: 403, error: 'unexpected origin' };
-    const m = /^\/api\/sessions\/([^/]+)\/inbox\/[^/]+$/.exec(pathname);
-    let sessionId;
-    try { sessionId = decodeURIComponent(m?.[1] || ''); } catch { return { status: 400, error: 'invalid session id' }; }
-    if (sessionId !== ALLOWED_INBOX_SESSION) return { status: 403, error: 'only the human-supervisor inbox can be edited here' };
+    const m = /^\/api\/sessions\/([^/]+)\/inbox\/([^/]+)$/.exec(pathname);
+    let sessionId, itemId;
+    try {
+      sessionId = decodeURIComponent(m?.[1] || '');
+      itemId = decodeURIComponent(m?.[2] || '');
+    } catch {
+      return { status: 400, error: 'invalid path parameter' };
+    }
     try {
       const r = await fetch(`${fleet}/agents/human-supervisor/inbox`, { signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
       const body = await r.json().catch(() => null);
-      if (!r.ok || typeof body?.session_id !== 'string' || !body.session_id) {
+      if (!r.ok || typeof body?.session_id !== 'string' || !body.session_id || !Array.isArray(body?.data)) {
         return { status: 502, error: 'cannot read current human-supervisor inbox session_id' };
       }
       if (body.session_id !== sessionId) return { status: 403, error: 'session_id does not match current human-supervisor inbox' };
+      if (!body.data.some(item => item?.id === itemId)) return { status: 404, error: 'item is not in current human-supervisor inbox' };
       return null;
     } catch {
       return { status: 502, error: 'cannot read current human-supervisor inbox session_id' };

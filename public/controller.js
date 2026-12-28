@@ -219,46 +219,16 @@ async function refresh() {
     const { sample } = await import('./controller-sample.js');
     if (!data.agents) data = sample();
     $('connection').textContent = 'Sample data, nothing is sent';
-  } else if (n.kind === 'Inbox' || n.kind === 'Alert') {
-    const canAnswer = n.kind === 'Inbox' && !!n.agent;
-    const canDone = n.sessionId === 'ses_human-supervisor_inbox_home';
-    const title = n.kind === 'Alert' ? 'Alert from fleet-api' : (n.sender ? `Message from ${n.sender}` : 'Inbox message');
-    const actions = [
-      ...(canAnswer ? [{ id: 'answer', label: 'Answer', tone: 'go' }] : []),
-      ...(n.aboutAgent ? [{ id: 'select', label: `Select ${n.aboutAgent}` }] : []),
-      ...(canDone ? [{ id: 'done', label: 'Done', tone: canAnswer ? undefined : 'go', free: true }] : []),
-    ];
-    const a = await ask({
-      title,
-      message: n.body,
-      fields: canAnswer ? [{ id: 'text', label: 'Reply', required: true, rows: 4 }] : [],
-      actions,
-    });
-    if (!a) return;
-    if (a.action === 'select' && n.aboutAgent) {
-      pick(n.aboutAgent);
-      if (matchMedia('(max-width: 1060px)').matches) document.querySelector('.inspector').scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth' });
-    } else if (a.action === 'answer' && canAnswer) {
-      const r = await run(`Answer ${n.agent}`, 'fleet', 'need', [A.message(n.agent, a.values.text)]);
-      if (r?.ok && n.handshakeId && !SAMPLE) A.send(A.ack(n.handshakeId));
-    } else if (a.action === 'done' && canDone) {
-      const r = await run(`Done: ${n.sender || 'message'}`, 'fleet', 'need', [A.dismissInbox(n.sessionId, n.id)]);
-      if (r?.ok) {
-        data.inbox = (data.inbox || []).filter(x => x.id !== n.id);
-        if (n.handshakeId) {
-          if (!SAMPLE) A.send(A.ack(n.handshakeId));
-          dismiss(n.handshakeId);
-        } else {
-          draw();
-        }
-      }
-    }
   } else {
     const health = await load('/api/health'), c = connectionText(health);
     const got = await Promise.all(Object.entries(SOURCES).map(async ([n, path]) => [n, await load(path)]));
     errors = got.filter(([, r]) => r.error).map(([n]) => n);
     // A failed read keeps the last good rows, so a blip does not empty the board.
-    for (const [n, r] of got) if (r.data) { data[n] = r.data; if (r.session_id) data[`${n}SessionId`] = r.session_id; }
+    for (const [n, r] of got) if (r.data) {
+      data[n] = r.data;
+      if (r.session_id) data[`${n}SessionId`] = r.session_id;
+      else if (n === 'inbox') delete data.inboxSessionId;
+    }
     const part = c.state === 'online' && errors.length;
     $('api-dot').className = `dot ${c.state !== 'online' ? 'crit' : part ? 'warn' : 'ok'}`;
     $('connection').textContent = part ? `Connected, but could not read ${errors.join(', ')}` : c.text;
@@ -415,7 +385,7 @@ async function handle(id) {
     if (sure) await run(a.action === 'close' ? 'Accept the ticket' : 'Cancel the ticket', 'fleet', 'need', [a.action === 'close' ? A.continueTicket(id, { note, close: true }) : A.cancelTicket(id, note)]);
   } else if (n.kind === 'Inbox' || n.kind === 'Alert') {
     const canAnswer = n.kind === 'Inbox' && !!n.agent;
-    const canDone = n.sessionId === 'ses_human-supervisor_inbox_home';
+    const canDone = Boolean(n.sessionId);
     const title = n.kind === 'Alert' ? 'Alert from fleet-api' : (n.sender ? `Message from ${n.sender}` : 'Inbox message');
     const actions = [
       ...(canAnswer ? [{ id: 'answer', label: 'Answer', tone: 'go' }] : []),
