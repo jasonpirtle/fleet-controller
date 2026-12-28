@@ -2,7 +2,7 @@ import { SOURCES, connectionText, h, load } from './controller-api.js';
 import * as A from './controller-actions.js';
 import { ask } from './controller-dialog.js';
 import { COLUMNS, HEALTH, HUMAN, SIZE, active, ago, compact, curve, layout, lines, moves, needs, stations } from './controller-map.js';
-import { activityHtml, currentTickets } from './controller-hover.js';
+import { activityHtml, currentTickets, inboxState } from './controller-hover.js';
 
 const $ = id => document.getElementById(id);
 const SAMPLE = new URLSearchParams(location.search).has('sample');
@@ -203,10 +203,6 @@ function draw() {
 
 const hoverCache = new Map();
 let hoverAgent = null, hoverTarget = null;
-function messageText(m) {
-  const content = Array.isArray(m.content) ? m.content.filter(p => p.type === 'text').map(p => p.text).join('\n') : '';
-  return String(m.text || content || '').trim();
-}
 function showHover(target) {
   const id = target?.dataset.agent, s = id && agentNow(id), card = $('hover-card');
   if (!s) return;
@@ -216,27 +212,27 @@ function showHover(target) {
   const messagesHtml = messages => messages.length
     ? messages.map(m => `<div class="hover-message"><div class="hover-who">${h(m.who)}</div><p>${h(m.text)}</p></div>`).join('')
     : '<p>No messages with text in the standing inbox.</p>';
-  const render = (status, messages = []) => {
+  const render = result => {
     if (hoverAgent !== id) return;
-    card.innerHTML = `<h2>${h(s.name)}</h2>${ticketHtml}<p class="hover-limit">Standing inbox only; not ticket or project sessions.</p>${status === 'loading' ? '<p>Loading latest messages…</p>' : status === 'error' ? '<p>Could not read messages.</p>' : messagesHtml(messages)}`;
+    const inbox = inboxState(s.session, result);
+    const feed = inbox.state === 'ready' ? messagesHtml(inbox.messages) : `<p>${h(inbox.message)}</p>`;
+    card.innerHTML = `<h2>${h(s.name)}</h2>${ticketHtml}<p class="hover-limit">Standing inbox only; not ticket or project sessions.</p>${feed}`;
     card.hidden = false;
     const r = target.getBoundingClientRect?.() || { left: 12, bottom: 12 }, width = globalThis.innerWidth || 1024, height = globalThis.innerHeight || 768;
     const w = Math.min(360, width - 24);
     card.style.left = `${Math.max(12, Math.min(width - w - 12, r.left))}px`;
     card.style.top = `${Math.max(12, Math.min(height - Math.min(card.offsetHeight || 240, height - 24) - 12, r.bottom + 8))}px`;
   };
-  if (!s.session) return render('error'), card.querySelector('p:last-child').textContent = 'No session is available for this agent.';
-  if (SAMPLE) return render('ready', [{ who: 'assistant', text: 'Sample standing-inbox message. No data was fetched.' }]);
+  if (!s.session) return render(null);
+  if (SAMPLE) return render({ ok: true, data: [{ role: 'assistant', text: 'Sample standing-inbox message. No data was fetched.' }] });
   const cached = hoverCache.get(s.session);
-  if (cached) return render(cached.error ? 'error' : 'ready', cached.messages || []);
-  render('loading');
+  if (cached) return render(cached);
+  render(undefined);
   A.send({ method: 'GET', path: `/api/sessions/${encodeURIComponent(s.session)}/messages` }).then(r => {
-    if (!r.ok) { hoverCache.set(s.session, { error: true }); return render('error'); }
-    const messages = (r.body?.data || []).map(m => ({ who: m.role || m.type || 'message', text: messageText(m) }))
-      .filter(m => m.text && ['user', 'assistant'].includes(m.who)).slice(0, 3);
-    hoverCache.set(s.session, { messages });
-    render('ready', messages);
-  }).catch(() => { hoverCache.set(s.session, { error: true }); render('error'); });
+    const result = r.ok ? { ok: true, data: r.body?.data || [] } : { ok: false };
+    hoverCache.set(s.session, result);
+    render(result);
+  }).catch(() => { const result = { ok: false }; hoverCache.set(s.session, result); render(result); });
 }
 function closeHover() { hoverAgent = null; hoverTarget = null; $('hover-card').hidden = true; }
 

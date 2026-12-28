@@ -4,6 +4,17 @@ export const currentTickets = (tickets, agent) => (tickets || []).filter(t =>
   !['done', 'cancelled'].includes(String(t.state || '').toLowerCase()) &&
   (t.builder === agent || t.reviewer === agent));
 
+export function inboxState(session, result) {
+  if (!session) return { state: 'no-session', message: 'No session is available for this agent.', messages: [] };
+  if (result === undefined) return { state: 'loading', message: 'Loading latest messages…', messages: [] };
+  if (!result?.ok) return { state: 'error', message: 'Could not read messages.', messages: [] };
+  const messages = (result.data || []).map(m => ({
+    who: m.role || m.type || 'message',
+    text: String(m.text || (Array.isArray(m.content) ? m.content.filter(p => p.type === 'text').map(p => p.text).join('\n') : '') || '').trim(),
+  })).filter(m => m.text).slice(0, 3);
+  return { state: 'ready', messages };
+}
+
 const PR_PATH = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/(\d+)(?:[/?#][^\s]*)?$/i;
 export function activityHtml(value, repo) {
   const text = String(value ?? '');
@@ -28,4 +39,3 @@ export function activityHtml(value, repo) {
   }
   return html;
 }
-

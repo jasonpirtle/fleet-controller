@@ -69,3 +69,18 @@ test('opening an agent card in sample mode shows its ticket and sample inbox wit
   assert.match(get('hover-card').innerHTML, /standing-inbox message/);
   assert.match(get('hover-card').innerHTML, /not ticket or project sessions/);
 });
+
+test('the hover card opens on pointer, focus, and tap, and closes on Escape or leaving', () => {
+  const target = { dataset: { agent: 'forge' }, getBoundingClientRect: () => ({ left: 10, bottom: 40 }), contains: () => false,
+    closest: selector => selector.includes('data-agent') ? target : null };
+  on.pointerover({ target });
+  assert.equal(get('hover-card').hidden, false, 'pointer opens');
+  on.pointerout({ target, relatedTarget: null });
+  assert.equal(get('hover-card').hidden, true, 'moving away closes');
+  on.focusin({ target });
+  assert.equal(get('hover-card').hidden, false, 'keyboard focus opens');
+  on.keydown({ key: 'Escape', target: {}, preventDefault() {} });
+  assert.equal(get('hover-card').hidden, true, 'Escape closes');
+  on.click({ target: { closest: selector => selector === '[data-agent]' ? target : null } });
+  assert.equal(get('hover-card').hidden, false, 'tap/click opens');
+});

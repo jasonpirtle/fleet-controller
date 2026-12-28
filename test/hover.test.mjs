@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activityHtml, currentTickets } from '../public/controller-hover.js';
+import { activityHtml, currentTickets, inboxState } from '../public/controller-hover.js';
 
 test('current tickets exclude closed tickets and match builder or reviewer only', () => {
   const tickets = [
@@ -22,4 +22,19 @@ test('PR links are escaped, constrained to GitHub, and require a certain repo fo
   assert.match(activityHtml('[review](https://github.com/jasonpirtle/aIOS/pull/4)', null), /target="_blank" rel="noopener noreferrer"/);
   assert.match(activityHtml('https://evil.example/a/pull/2', null), /https:\/\/evil\.example/);
   assert.doesNotMatch(activityHtml('https://evil.example/a/pull/2', null), /<a /);
+});
+
+test('standing inbox reports missing sessions and failed reads, and skips tool-only messages', () => {
+  assert.deepEqual(inboxState(null, undefined), {
+    state: 'no-session', message: 'No session is available for this agent.', messages: [],
+  });
+  assert.deepEqual(inboxState('session-1', { ok: false }), {
+    state: 'error', message: 'Could not read messages.', messages: [],
+  });
+  const ready = inboxState('session-1', { ok: true, data: [
+    { role: 'assistant', content: [{ type: 'tool-call', name: 'shell' }] },
+    { role: 'user', text: '<unsafe>' },
+    { role: 'assistant', text: 'latest' },
+  ] });
+  assert.deepEqual(ready.messages, [{ who: 'user', text: '<unsafe>' }, { who: 'assistant', text: 'latest' }]);
 });
