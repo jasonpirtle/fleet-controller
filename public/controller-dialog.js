@@ -13,23 +13,25 @@ function field(f) {
 }
 
 /** `actions`: [{id, label, tone?: go|stop, free?: true skips required fields}]. The first is the default. */
-export function ask({ title, text = '', rows = null, fields = [], actions = [] }) {
+export function ask({ title, text = '', message = '', rows = null, fields = [], actions = [] }) {
   const d = document.createElement('dialog');
   d.className = 'form';
   d.setAttribute('aria-labelledby', 'ask-title');
   d.innerHTML = `<form method="dialog"><h2 id="ask-title">${h(title)}</h2>${text ? `<p>${h(text)}</p>` : ''}
+    ${message ? `<div class="inbox-body" role="region" aria-label="Message" tabindex="0">${h(message)}</div>` : ''}
     ${rows ? `<div class="talk" tabindex="0">${rows.map(r => `<div data-who="${h(r.who)}"><b>${r.who === 'user' ? 'Sent to it' : 'Its reply'}</b><p>${h(r.text)}</p></div>`).join('') || '<p>Nothing here yet.</p>'}</div>` : ''}
     ${fields.map(field).join('')}
     <div class="acts">${actions.map(a => `<button class="key ${a.tone || ''}" value="${a.id}" ${a.free ? 'formnovalidate' : ''}>${h(a.label)}</button>`).join('')}<button class="key" value="" formnovalidate>${actions.length ? 'Cancel' : 'Close'}</button></div></form>`;
   document.body.append(d);
-  const back = document.activeElement?.id;
+  const backId = document.activeElement?.id, backFocus = document.activeElement?.dataset?.focus;
   d.showModal();
   const talk = d.querySelector('.talk');
   if (talk) talk.scrollTop = talk.scrollHeight;
   return new Promise(resolve => d.addEventListener('close', () => {
     const form = d.querySelector('form'), values = Object.fromEntries(fields.map(f => [f.id, f.type === 'file' ? form.elements[f.id].files[0] || null : form.elements[f.id].value.trim()]));
     d.remove();
-    if (back) document.getElementById(back)?.focus();
+    const target = backId ? document.getElementById(backId) : (backFocus ? document.querySelector(`[data-focus="${CSS.escape(backFocus)}"]`) : null);
+    target?.focus();
     resolve(d.returnValue ? { action: d.returnValue, values } : null);
   }, { once: true }));
 }

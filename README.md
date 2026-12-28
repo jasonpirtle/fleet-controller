@@ -18,3 +18,7 @@ npm run check:fleet  # read-only: the live fleet-api still matches what the page
 |---|---|
 | `FLEET_CONTROLLER_PORT` | `8880` |
 | `FLEET_API_URL` | `http://127.0.0.1:8860` (loopback only) |
+| `FLEET_CONTROLLER_NOTIFY` | `on` (Windows toast notifications via built-in PowerShell; set `off` to disable; no-op outside Windows) |
+| `FLEET_CONTROLLER_NOTIFY_STATE` | `%LOCALAPPDATA%\fleet-controller\notify-state.json` (seen notification IDs across restarts) |
+
+**Local exception:** the only local side effect outside `fleet-api` over HTTP is the Windows desktop notification sent by the server when new items need you (using built-in PowerShell with text passed strictly via environment variables, and persisting seen item IDs locally). Set `FLEET_CONTROLLER_NOTIFY=off` to turn it off.
