@@ -3,6 +3,9 @@ const STUCK_MS = 10 * 60_000;
 const DAY_MS = 24 * 3600_000;
 const LINE_MS = 6 * 3600_000;
 export const HUMAN = 'human-supervisor';
+const RULES_START = 'Fleet rules (FLEET.md, supplied for you -- do not go looking for the file):';
+const ADMISSION_LINE = /^\[fleet-admission:[^\]]+\]$/;
+const AGENT_NAME = /^[A-Za-z0-9][\w.-]{0,63}$/;
 
 /** Columns, left to right in the order work travels. A role not listed here sits in Support. */
 export const COLUMNS = [
@@ -100,13 +103,85 @@ export function lines(list, now) {
   return [...by.values()].map(l => ({ ...l, strength: Math.max(0.28, 1 - (now - l.at) / LINE_MS) }));
 }
 
+const trimBlank = list => {
+  let i = 0, j = list.length;
+  while (i < j && !list[i].trim()) i += 1;
+  while (j > i && !list[j - 1].trim()) j -= 1;
+  return list.slice(i, j);
+};
+
+function stripRules(list) {
+  const lines = trimBlank(list);
+  if (!lines.length || !lines[0].startsWith(RULES_START)) return lines;
+  const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
+  return end === -1 ? [] : trimBlank(lines.slice(end + 1));
+}
+
+const safeAgent = (name, roster) => {
+  if (!name || !AGENT_NAME.test(name) || name === 'fleet-api' || name === HUMAN) return null;
+  return roster ? (roster.has(name) ? name : null) : name;
+};
+
+/** Parse one `human-supervisor` inbox item. Returns null when the item is only rules text. */
+export function parseInboxItem(item, roster = null) {
+  const raw = String(item?.payload?.text ?? '').replace(/\r\n/g, '\n');
+  const visible = raw.split('\n').filter(l => !ADMISSION_LINE.test(l.trim()));
+  const body = trimBlank(visible).join('\n');
+  let lines = stripRules(visible);
+  if (!lines.length) return null;
+
+  let rawSender = null;
+  const fromMatch = /^From:\s*(.+)$/.exec(lines[0]);
+  if (fromMatch) {
+    rawSender = fromMatch[1].split('|')[0].trim() || null;
+    lines = stripRules(lines.slice(1));
+  }
+  if (!lines.length && !rawSender) return null;
+
+  const rest = lines.join('\n');
+  const firstReal = (lines.find(l => l.trim()) || '').trim().slice(0, 120) || (rawSender ? `(empty message from ${rawSender})` : '');
+  const isAlert = rawSender === 'fleet-api';
+  const recipMatch = isAlert ? /^- intended recipient:\s*([^\s(]+)(?:\s*\(|$)/m.exec(rest) : null;
+  const topicMatch = isAlert ? /^- original sender:\s*[^;\n]+;\s*topic:\s*(.+)$/m.exec(rest) : null;
+  const aboutAgent = isAlert ? safeAgent(recipMatch?.[1]?.trim(), roster) : null;
+  const replyTo = isAlert ? null : safeAgent(rawSender, roster);
+
+  return {
+    id: item.id,
+    sessionId: item.sessionID || null,
+    sender: rawSender,
+    replyTo,
+    isAlert,
+    aboutAgent,
+    topic: (topicMatch?.[1]?.trim() || firstReal).slice(0, 120),
+    firstLine: firstReal,
+    body,
+    at: ms(item?.time?.created ?? item?.created_at ?? 0),
+  };
+}
+
 /** What is waiting for a person, most urgent first. */
-export function needs({ permissions = [], tickets = [], handshakes = [] }) {
+export function needs({ permissions = [], tickets = [], handshakes = [], inbox = [], agents, inboxSessionId = null }) {
+  const roster = Array.isArray(agents) ? new Set(agents.filter(a => a.agent !== HUMAN).map(a => a.agent)) : null;
+  const parsedInbox = inbox.map(it => parseInboxItem(it, roster)).filter(Boolean);
+  const matched = new Set();
+  const handshakeFor = new Map();
+  for (const p of parsedInbox) {
+    const hit = handshakes.find(m => (m.item_id && m.item_id === p.id) || (m.msg_id && m.msg_id === p.id));
+    if (hit) { matched.add(hit.msg_id); handshakeFor.set(p.id, hit.msg_id); }
+  }
   return [
-    ...permissions.map(p => ({ id: p.id, kind: 'Approval', agent: null, text: p.title || p.id, action: 'Review' })),
-    ...tickets.filter(t => t.state === 'blocked').map(t => ({ id: t.id, kind: 'Blocked', agent: t.hops?.at(-1)?.agent || null, text: firstLine(t.error || t.request), action: 'Unblock' })),
-    ...handshakes.filter(m => m.recipient === HUMAN && !['acked', 'dead'].includes(m.state)).map(m => ({ id: m.msg_id, kind: 'Question', agent: m.sender, text: firstLine(m.topic), action: 'Answer' })),
-    ...handshakes.filter(m => m.state === 'dead').map(m => ({ id: m.msg_id, kind: 'Undelivered', agent: m.recipient, text: firstLine(m.topic), action: 'Follow up' })),
+    ...permissions.map(p => ({ id: p.id, key: `approval:${p.id}`, kind: 'Approval', agent: null, text: p.title || p.id, action: 'Review' })),
+    ...tickets.filter(t => t.state === 'blocked').map(t => ({ id: t.id, key: `blocked:${t.id}`, kind: 'Blocked', agent: t.hops?.at(-1)?.agent || null, text: firstLine(t.error || t.request), action: 'Unblock' })),
+    ...parsedInbox.map(p => ({
+      id: p.id, key: `inbox:${p.id}`, kind: p.isAlert ? 'Alert' : 'Inbox',
+      agent: p.replyTo, sender: p.sender, aboutAgent: p.aboutAgent,
+      text: p.firstLine, body: p.body, topic: p.topic, at: p.at,
+      sessionId: p.sessionId || inboxSessionId, handshakeId: handshakeFor.get(p.id) || null,
+      action: p.replyTo ? 'Answer' : 'Done',
+    })),
+    ...handshakes.filter(m => m.recipient === HUMAN && !['acked', 'dead'].includes(m.state) && !matched.has(m.msg_id)).map(m => ({ id: m.msg_id, key: `question:${m.msg_id}`, kind: 'Question', agent: m.sender, text: firstLine(m.topic), at: ms(m.created_at), action: 'Answer' })),
+    ...handshakes.filter(m => m.state === 'dead').map(m => ({ id: m.msg_id, key: `dead:${m.msg_id}`, kind: 'Undelivered', agent: m.recipient, text: firstLine(m.topic), at: ms(m.created_at), action: 'Follow up' })),
   ];
 }
 

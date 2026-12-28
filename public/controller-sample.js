@@ -4,7 +4,8 @@ export function sample(now = Date.now()) {
   const agent = (name, role, model, lane, extra = {}) => ({ agent: name, roles: [{ role, enabled: true }], model, lane, lane_up: true, avatar: null, ...extra });
   const ctx = (name, tokens, idle, min, lane) => ({ agent: name, scope: null, lane, session_id: `sample:${name}`, tokens, limit: 150_000, over: tokens > 150_000, idle, last_at: at(min), last_ticket: null, previous: null });
   const hop = (stage, name, min, state = 'done') => ({ stage, agent: name, state, started: at(min) });
-  const msg = (id, sender, recipient, topic, min, state = 'acked', needs = ['review']) => ({ msg_id: id, sender, recipient, topic, created_at: at(min), state, needs });
+  const msg = (id, sender, recipient, topic, min, state = 'acked', needs = ['review'], extra = {}) => ({ msg_id: id, sender, recipient, topic, created_at: at(min), state, needs, ...extra });
+  const mail = (id, min, text) => ({ id, sessionID: 'ses_human-supervisor_inbox_home', time: { created: now - min * 60_000 }, type: 'user', delivery: 'queue', payload: { text } });
   return {
     health: { ok: true, home: 'Sample team' },
     agents: [
@@ -39,7 +40,15 @@ export function sample(now = Date.now()) {
       msg('m1', 'opencode', 'anvil', 'Test 4 fails on a restart: can you look?', 3, 'sent', ['input']),
       msg('m2', 'opencode', 'po-agent', 'PASS on the test time limits', 27),
       msg('m3', 'triage', 'opencode-pm', 'Which team owns the message store?', 96, 'acked', ['decision']),
-      msg('m4', 'po-agent', 'human-supervisor', 'Merge now, or wait for the release note?', 25, 'sent', ['decision']),
+      msg('m4', 'po-agent', 'human-supervisor', 'Merge now, or wait for the release note?', 25, 'sent', ['decision'], { item_id: 'msg_sample_m4' }),
+    ],
+    inboxSessionId: 'ses_human-supervisor_inbox_home',
+    inbox: [
+      mail('msg_sample_1', 5, 'From: anvil | Ticket: tkt_sample1\nReady to push the branch once you confirm the error text.'),
+      mail('msg_sample_2', 12, 'From: fleet-api\nESCALATION send_sample2: wire did not take up a input message after 1 attempts.\n- intended recipient: wire (lane claude-cli)\n- original sender: opencode-pm; topic: Show tokens used on the Agents page'),
+      mail('msg_sample_3', 18, 'From: opencode-pm | Ticket: tkt_sample2\nThree options for the Agents usage window:\n1. Keep 7 days as the default and add a 30-day toggle.\n2. Show 30 days on the detail card while keeping 7 days on the main board.\n3. Add a query parameter so both views share one endpoint without breaking existing callers.\n\nEach option fits a 390px phone screen with no extra fleet-api calls.\nReply with 1, 2, or 3 so wire can finish the build.'),
+      mail('msg_sample_4', 22, 'Fleet rules (FLEET.md, supplied for you -- do not go looking for the file):\n- Never merge without pt PASS.\n- Quote commands and outputs.\n---\nFrom: opencode | Ticket: tkt_sample1 | Context: test run\nAll unit tests pass on the branch; waiting for your go-ahead to hand to po-agent.'),
+      mail('msg_sample_m4', 25, 'From: po-agent | Re: m4\nMerge now, or wait for the release note?\n[fleet-admission:11111111-2222-3333-4444-555555555555]'),
     ],
   };
 }
