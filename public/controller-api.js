@@ -4,7 +4,7 @@ export const h = value => String(value ?? '').replace(/[&<>"']/g, c => `&#${c.ch
 /** What the page reads, and where. */
 export const SOURCES = {
   agents: '/api/agents', context: '/api/context', usage: '/api/usage', drivers: '/api/drivers',
-  permissions: '/api/permissions', tickets: '/api/tickets', handshakes: '/api/handshakes',
+  permissions: '/api/permissions', tickets: '/api/tickets', handshakes: '/api/handshakes', inbox: '/api/inbox',
 };
 
 /** GET one route. Never throws: a failure is a value the page can show. */
@@ -14,7 +14,9 @@ export async function load(path, fetchImpl = fetch) {
     const body = await r.json().catch(() => null);
     if (!r.ok) return { error: body?.error || `HTTP ${r.status}`, offline: body?.code === 'FLEET_OFFLINE' };
     if (path === '/api/health') return body ? { body } : { error: 'unreadable health reply' };
-    return Array.isArray(body?.data) ? { data: body.data } : { error: `unexpected reply from ${path}` };
+    return Array.isArray(body?.data)
+      ? { data: body.data, ...(typeof body.session_id === 'string' ? { session_id: body.session_id } : {}) }
+      : { error: `unexpected reply from ${path}` };
   } catch {
     return { offline: true, error: 'the controller server is not responding' };
   }

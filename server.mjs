@@ -4,6 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createNotifier } from './notifier.mjs';
 
 const PUBLIC = fileURLToPath(new URL('./public/', import.meta.url));
 const HTML = 'text/html; charset=utf-8', JS = 'text/javascript; charset=utf-8', CSS = 'text/css; charset=utf-8';
@@ -31,6 +32,7 @@ export const ROUTES = new Map([
   ['/api/models', '/models'],
   ['/api/workspaces', '/workspaces'],
   ['/api/roles', '/roles'],
+  ['/api/inbox', '/agents/human-supervisor/inbox'],
 ]);
 // Agent pictures: a plain file name only, so nothing else can be reached through it.
 const AVATAR = /^\/avatars\/[A-Za-z0-9][\w-]{0,63}\.(?:jpe?g|png|webp)$/;
@@ -58,6 +60,7 @@ export const WRITES = [
   route('POST', '/api/tickets/:n/cancel', '/tickets/$1/cancel', ['reason']),
   route('POST', '/api/permissions/:n/reply', '/permissions/$1/reply', ['allow']),
   route('POST', '/api/handshakes/:n/ack', '/handshakes/$1/ack', ['agent']),
+  route('DELETE', '/api/sessions/:n/inbox/:n', '/sessions/$1/inbox/$2', null),
 ];
 const match = (list, method, pathname) => {
   const hit = list.find(r => r.method === method && r.page.test(pathname));
@@ -100,12 +103,46 @@ export function fleetOrigin(value = 'http://127.0.0.1:8860') {
   return url.origin;
 }
 
-export function createController({ fleetUrl, timeoutMs = 10_000, writeTimeoutMs = 60_000 } = {}) {
+export function createController({
+  fleetUrl,
+  timeoutMs = 10_000,
+  writeTimeoutMs = 60_000,
+  notify,
+  notifyStatePath,
+  notifyIntervalMs = 0,
+  notifyPlatform = process.platform,
+  notifyEnv = process.env,
+  notifyLog = console.error,
+} = {}) {
   const fleet = fleetOrigin(fleetUrl);
   const json = (res, status, body) => {
     res.writeHead(status, { ...SECURITY, 'content-type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(body));
   };
+
+  async function verifyInboxDelete(req, pathname) {
+    if (req.headers.origin !== `http://${req.headers.host}`) return { status: 403, error: 'unexpected origin' };
+    const m = /^\/api\/sessions\/([^/]+)\/inbox\/([^/]+)$/.exec(pathname);
+    let sessionId, itemId;
+    try {
+      sessionId = decodeURIComponent(m?.[1] || '');
+      itemId = decodeURIComponent(m?.[2] || '');
+    } catch {
+      return { status: 400, error: 'invalid path parameter' };
+    }
+    try {
+      const r = await fetch(`${fleet}/agents/human-supervisor/inbox`, { signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
+      const body = await r.json().catch(() => null);
+      if (!r.ok || typeof body?.session_id !== 'string' || !body.session_id || !Array.isArray(body?.data)) {
+        return { status: 502, error: 'cannot read current human-supervisor inbox session_id' };
+      }
+      if (body.session_id !== sessionId) return { status: 403, error: 'session_id does not match current human-supervisor inbox' };
+      if (!body.data.some(item => item?.id === itemId)) return { status: 404, error: 'item is not in current human-supervisor inbox' };
+      return null;
+    } catch {
+      return { status: 502, error: 'cannot read current human-supervisor inbox session_id' };
+    }
+  }
 
   async function relay(res, to, timeout, init = {}) {
     try {
@@ -120,13 +157,18 @@ export function createController({ fleetUrl, timeoutMs = 10_000, writeTimeoutMs 
     }
   }
 
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     // Loopback hosts only, so a hostile page cannot reach this through DNS rebinding.
     if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host || '')) return json(res, 403, { error: 'unexpected host' });
     const pathname = req.url.split('?')[0];
     if (req.method !== 'GET') {
       const write = match(WRITES, req.method, pathname);
       if (!write) return json(res, 405, { error: 'not something the controller can do' });
+      if (req.method === 'DELETE') {
+        const err = await verifyInboxDelete(req, pathname);
+        if (err) { res.setHeader('connection', 'close'); return json(res, err.status, { error: err.error }); }
+        return relay(res, write.path, writeTimeoutMs, { method: 'DELETE' });
+      }
       let body;
       try { body = await writeBody(req, write); }
       catch (e) { res.setHeader('connection', 'close'); return json(res, e.status || 400, { error: e.message }); }
@@ -148,12 +190,35 @@ export function createController({ fleetUrl, timeoutMs = 10_000, writeTimeoutMs 
     if (!upstream) return json(res, 404, { error: 'not found' });
     return relay(res, upstream, timeoutMs);
   });
+
+  if (notify || notifyStatePath || notifyIntervalMs > 0) {
+    const notifier = createNotifier({
+      fleetUrl: fleet,
+      ...(notifyStatePath ? { statePath: notifyStatePath } : {}),
+      ...(notify ? { sendToast: notify } : {}),
+      env: notifyEnv,
+      platform: notifyPlatform,
+      log: notifyLog,
+      timeoutMs,
+    });
+    server.checkNotifications = () => notifier.check();
+    if (notifyIntervalMs > 0) {
+      notifier.check();
+      const timer = setInterval(() => notifier.check(), notifyIntervalMs);
+      timer.unref();
+      server.on('close', () => clearInterval(timer));
+    }
+  }
+
+  return server;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.FLEET_CONTROLLER_PORT) || 8880;
   const fleetUrl = process.env.FLEET_API_URL || undefined;
-  createController({ fleetUrl }).listen(port, '127.0.0.1', () => {
+  const notifyIntervalMs = Number(process.env.FLEET_CONTROLLER_NOTIFY_MS) || 15_000;
+  const notifyStatePath = process.env.FLEET_CONTROLLER_NOTIFY_STATE || undefined;
+  createController({ fleetUrl, notifyIntervalMs, notifyStatePath }).listen(port, '127.0.0.1', () => {
     console.log(`Fleet Controller http://127.0.0.1:${port} -> fleet-api ${fleetOrigin(fleetUrl)}`);
   });
 }

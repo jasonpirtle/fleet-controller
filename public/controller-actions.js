@@ -30,6 +30,7 @@ export const continueTicket = (id, { note, agent, close } = {}) => ({
 export const cancelTicket = (id, reason) => ({ method: 'POST', path: `/api/tickets/${seg(id)}/cancel`, body: reason ? { reason } : {} });
 export const permit = (id, allow) => ({ method: 'POST', path: `/api/permissions/${seg(id)}/reply`, body: { allow } });
 export const ack = id => ({ method: 'POST', path: `/api/handshakes/${seg(id)}/ack`, body: { agent: FROM } });
+export const dismissInbox = (session, item) => ({ method: 'DELETE', path: `/api/sessions/${seg(session)}/inbox/${seg(item)}` });
 
 export function helpText(agent, { problem, ticket }) {
   return [`${agent} needs your help.`, ticket ? `Ticket: ${ticket}` : null, '', problem, '', `Send what you find to ${agent} with send_message. Do not take over the work unless it asks you to.`].filter(x => x !== null).join('\n');

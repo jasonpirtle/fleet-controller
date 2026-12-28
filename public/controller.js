@@ -85,13 +85,23 @@ function queue() {
   const wait = needs(data).filter(n => !dismissed.has(n.id));
   const listed = new Set(wait.filter(n => n.kind === 'Blocked').map(n => n.agent));
   const trouble = view.all.filter(s => condition(s) && !listed.has(s.id)).sort((a, b) => (condition(a).tone === 'crit' ? 0 : 1) - (condition(b).tone === 'crit' ? 0 : 1));
-  return [...wait.map(n => ({ need: n.id, agent: n.agent, tone: n.kind === 'Undelivered' ? 'crit' : 'warn', who: n.kind, reason: `${n.agent ? `${n.agent}: ` : ''}${n.text}` })),
-    ...trouble.map(s => ({ agent: s.id, tone: condition(s).tone, who: s.name, reason: condition(s).text === 'Context full' ? `${used(s)}% context` : condition(s).text }))];
+  return [
+    ...wait.map(n => ({
+      need: n.id,
+      agent: n.agent,
+      at: n.at || 0,
+      tone: n.kind === 'Undelivered' || n.kind === 'Alert' ? 'crit' : 'warn',
+      who: n.kind === 'Inbox' || n.kind === 'Alert' ? (n.sender || 'Inbox') : n.kind,
+      reason: n.kind === 'Inbox' || n.kind === 'Alert' ? n.text : `${n.agent ? `${n.agent}: ` : ''}${n.text}`,
+    })),
+    ...trouble.map(s => ({ agent: s.id, at: 0, tone: condition(s).tone, who: s.name, reason: condition(s).text === 'Context full' ? `${used(s)}% context` : condition(s).text })),
+  ];
 }
 
-function drawTriage() {
+function drawTriage(now) {
   const list = queue();
-  put($('triage'), `<h2 class="triage-label">Needs you <span class="count-pill">${list.length}</span></h2>${list.map((c, i) => `<button type="button" class="triage-chip ${c.tone}${!c.need && c.agent === selected ? ' selected' : ''}" data-focus="chip-${h(c.need || c.agent)}" ${c.need ? `data-need="${h(c.need)}"` : `data-agent="${h(c.agent)}"`} title="${h(c.reason)}"><span class="dot ${c.tone}"></span><span>${h(c.who)}</span><span class="reason">${h(c.reason)}</span></button>`).join('') || '<span class="triage-none">Nothing is waiting for you.</span>'}<span class="triage-hint">Step through agents with <kbd>J</kbd> <kbd>K</kbd></span>`);
+  document.title = list.length ? `(${list.length}) Fleet Controller` : 'Fleet Controller';
+  put($('triage'), `<h2 class="triage-label">Needs you <span class="count-pill">${list.length}</span></h2>${list.map(c => `<button type="button" class="triage-chip ${c.tone}${!c.need && c.agent === selected ? ' selected' : ''}" data-focus="chip-${h(c.need || c.agent)}" ${c.need ? `data-need="${h(c.need)}"` : `data-agent="${h(c.agent)}"`} title="${h(c.reason)}"><span class="dot ${c.tone}"></span><span class="triage-who">${h(c.who)}</span>${c.at ? `<time class="triage-time" datetime="${new Date(c.at).toISOString()}">${h(ago(c.at, now))}</time>` : ''}<span class="reason">${h(c.reason)}</span></button>`).join('') || '<span class="triage-none">Nothing is waiting for you.</span>'}<span class="triage-hint">Step through agents with <kbd>J</kbd> <kbd>K</kbd></span>`);
 }
 
 function card(s, near, now) {
@@ -183,7 +193,7 @@ function draw() {
   if (!all.some(s => s.id === selected)) selected = (view.shown.find(condition) || view.shown.find(s => s.state === 'working') || view.shown[0] || all[0])?.id ?? null;
   for (const t of document.querySelectorAll('.tab')) { t.classList.toggle('active', t.dataset.view === page); t.setAttribute('aria-pressed', t.dataset.view === page); }
   for (const v of VIEWS) $(`view-${v}`).classList.toggle('active', v === page);
-  drawTriage(); drawInspector(now);
+  drawTriage(now); drawInspector(now);
   if (page === 'board') drawBoard(now); else if (page === 'topology') drawTopology(); else drawActivity(now);
   // Only a hand-off that arrived since the last look gets a pulse; the first look is history.
   if (seen) for (const m of list) if (!seen.has(m.id)) pulse(m);
@@ -214,7 +224,11 @@ async function refresh() {
     const got = await Promise.all(Object.entries(SOURCES).map(async ([n, path]) => [n, await load(path)]));
     errors = got.filter(([, r]) => r.error).map(([n]) => n);
     // A failed read keeps the last good rows, so a blip does not empty the board.
-    for (const [n, r] of got) if (r.data) data[n] = r.data;
+    for (const [n, r] of got) if (r.data) {
+      data[n] = r.data;
+      if (r.session_id) data[`${n}SessionId`] = r.session_id;
+      else if (n === 'inbox') delete data.inboxSessionId;
+    }
     const part = c.state === 'online' && errors.length;
     $('api-dot').className = `dot ${c.state !== 'online' ? 'crit' : part ? 'warn' : 'ok'}`;
     $('connection').textContent = part ? `Connected, but could not read ${errors.join(', ')}` : c.text;
@@ -369,6 +383,40 @@ async function handle(id) {
     if (a.action === 'go') return void await run('Continue the ticket', 'fleet', 'need', [A.continueTicket(id, { note, agent })]);
     const sure = await ask({ title: a.action === 'close' ? 'Accept it without a tester?' : 'Cancel this ticket?', text: a.action === 'close' ? 'It closes as your decision. Nothing is merged for you.' : 'It cannot be reopened. Its worktree is removed if it has no unsaved changes.', actions: [{ id: 'yes', label: a.action === 'close' ? 'Accept it' : 'Cancel the ticket', tone: 'stop' }] });
     if (sure) await run(a.action === 'close' ? 'Accept the ticket' : 'Cancel the ticket', 'fleet', 'need', [a.action === 'close' ? A.continueTicket(id, { note, close: true }) : A.cancelTicket(id, note)]);
+  } else if (n.kind === 'Inbox' || n.kind === 'Alert') {
+    const canAnswer = n.kind === 'Inbox' && !!n.agent;
+    const canDone = Boolean(n.sessionId);
+    const title = n.kind === 'Alert' ? 'Alert from fleet-api' : (n.sender ? `Message from ${n.sender}` : 'Inbox message');
+    const actions = [
+      ...(canAnswer ? [{ id: 'answer', label: 'Answer', tone: 'go' }] : []),
+      ...(n.aboutAgent ? [{ id: 'select', label: `Select ${n.aboutAgent}` }] : []),
+      ...(canDone ? [{ id: 'done', label: 'Done', tone: canAnswer ? undefined : 'go', free: true }] : []),
+    ];
+    const a = await ask({
+      title,
+      message: n.body,
+      fields: canAnswer ? [{ id: 'text', label: 'Reply', required: true, rows: 4 }] : [],
+      actions,
+    });
+    if (!a) return;
+    if (a.action === 'select' && n.aboutAgent) {
+      pick(n.aboutAgent);
+      if (matchMedia('(max-width: 1060px)').matches) document.querySelector('.inspector').scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth' });
+    } else if (a.action === 'answer' && canAnswer) {
+      const r = await run(`Answer ${n.agent}`, 'fleet', 'need', [A.message(n.agent, a.values.text)]);
+      if (r?.ok && n.handshakeId && !SAMPLE) A.send(A.ack(n.handshakeId));
+    } else if (a.action === 'done' && canDone) {
+      const r = await run(`Done: ${n.sender || 'message'}`, 'fleet', 'need', [A.dismissInbox(n.sessionId, n.id)]);
+      if (r?.ok) {
+        data.inbox = (data.inbox || []).filter(x => x.id !== n.id);
+        if (n.handshakeId) {
+          if (!SAMPLE) A.send(A.ack(n.handshakeId));
+          dismiss(n.handshakeId);
+        } else {
+          draw();
+        }
+      }
+    }
   } else {
     const lost = n.kind === 'Undelivered';
     const a = await ask({ title: lost ? `Follow up with ${n.agent}` : `Answer ${n.agent}`, text: lost ? `This never arrived: ${n.text}. fleet-api kept only its subject, so write what it needs to know.` : n.text,

@@ -68,6 +68,18 @@ test('every proxied route has a contract, and it catches drift', () => {
   assert.deepEqual(Object.keys(CONTRACT).sort(), [...ROUTES.values()].sort());
   assert.deepEqual(problems('/drivers', 200, { data: [{ name: 'a' }] }), ['missing field: sessions']);
   assert.deepEqual(problems('/drivers', 200, []), ['data is not a list']);
+  assert.deepEqual(problems('/agents/human-supervisor/inbox', 200, { data: [] }), ['missing field: session_id']);
+  assert.deepEqual(problems('/agents/human-supervisor/inbox', 200, { session_id: 'ses_x', data: [{ id: '1' }] }), ['missing field: time', 'missing field: payload']);
+  assert.deepEqual(problems('/agents/human-supervisor/inbox', 200, { session_id: 'ses_x', data: [{ id: '1', time: { created: 1 }, payload: { text: 'hi' } }] }), []);
+});
+
+test('load keeps session_id when returned by inbox', async t => {
+  const got = await load('/api/inbox', async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ session_id: 'ses_human-supervisor_inbox_home', data: [{ id: 'm1' }] }),
+  }));
+  assert.deepEqual(got, { data: [{ id: 'm1' }], session_id: 'ses_human-supervisor_inbox_home' });
 });
 
 test('a profile write can set the model and nothing else', async t => {

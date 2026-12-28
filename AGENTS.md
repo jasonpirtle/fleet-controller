@@ -6,7 +6,7 @@ Web page for watching and controlling a fleet team. Node 22+, no npm dependencie
 
 ## Rules
 
-1. fleet-api over HTTP is the only dependency. If data is missing, add a fleet-api route first.
+1. fleet-api over HTTP is the only dependency. If data is missing, add a fleet-api route first. One local exception: on Windows, the server sends desktop toast notifications via built-in PowerShell (passing text only through environment variables) and saves seen item IDs in a local state file; set `FLEET_CONTROLLER_NOTIFY=off` to disable it.
 2. A new proxied read goes in `ROUTES` (`server.mjs`) and `CONTRACT` (`scripts/check-fleet.mjs`). A new write goes in `WRITES` with only the fields it needs, and its request in `public/controller-actions.js`.
 3. Escape everything that came from an agent before it reaches HTML.
 4. Never test by messaging, stopping or clearing live agents. Use `/?sample` or a fake fleet-api.

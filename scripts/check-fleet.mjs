@@ -16,6 +16,7 @@ export const CONTRACT = {
   '/workspaces': ['name', 'exists', 'git'],
   '/roles': ['version', 'data'],
   '/handshakes?limit=200': ['msg_id', 'sender', 'recipient', 'topic', 'state', 'created_at'],
+  '/agents/human-supervisor/inbox': ['id', 'time', 'payload'],
 };
 
 /** Problems with one reply, as text. Empty means it matches. */
@@ -23,6 +24,9 @@ export function problems(route, status, body) {
   const keys = CONTRACT[route];
   if (!keys) return ['no contract written for this route'];
   if (status !== 200) return [`HTTP ${status}`];
+  if (route === '/agents/human-supervisor/inbox' && (typeof body?.session_id !== 'string' || !body.session_id)) {
+    return ['missing field: session_id'];
+  }
   const single = ['/health', '/roles'].includes(route);
   if (!single && !Array.isArray(body?.data)) return ['data is not a list'];
   const rows = single ? [body ?? {}] : body.data;
