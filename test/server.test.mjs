@@ -28,6 +28,15 @@ test('the page and every file it asks for are served', async t => {
   assert.deepEqual(seen, []);
 });
 
+test('the isolated sample URL serves the sample-mode page without contacting fleet-api', async t => {
+  const { base, seen } = await start(t);
+  const response = await fetch(`${base}/?sample`);
+  const html = await response.text();
+  assert.equal(response.status, 200);
+  assert.match(html, /controller\.js/);
+  assert.deepEqual(seen, []);
+});
+
 test('the page reads only proxied routes, and each reaches its fleet-api route', async t => {
   const { base, seen } = await start(t);
   for (const p of Object.values(SOURCES)) assert.ok(ROUTES.has(p), p);
