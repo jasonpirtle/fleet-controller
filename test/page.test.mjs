@@ -1,21 +1,36 @@
 // The real page code on made-up data, with just enough of a fake browser to read what it draws.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { ask } from '../public/controller-dialog.js';
 
 const on = {}, elements = new Map(), dialogs = [];
-const element = () => ({
-  dataset: {}, style: {}, innerHTML: '', textContent: '', scrollTop: 0, classList: { add() {}, remove() {}, toggle() {} },
-  contains: () => false, querySelector: () => null, querySelectorAll: () => [], setAttribute() {}, addEventListener() {}, showModal() {},
-  getBoundingClientRect: () => ({ width: 1000, height: 600 }),
-});
+const element = () => {
+  const el = {
+    dataset: {}, style: {}, innerHTML: '', textContent: '', scrollTop: 0, returnValue: '',
+    classList: { add() {}, remove() {}, toggle() {} },
+    contains: () => false, querySelector: () => null, querySelectorAll: () => [], setAttribute() {},
+    addEventListener(type, fn) { (el._listeners[type] ||= []).push(fn); },
+    showModal() {}, remove() {}, focus() {},
+    getBoundingClientRect: () => ({ width: 1000, height: 600 }),
+    _listeners: {},
+    submit(action, values = {}) {
+      el.returnValue = action;
+      const elements = new Proxy(values, { get: (t, k) => ({ value: t[k] ?? '', files: [] }) });
+      el.querySelector = sel => (sel === 'form' ? { elements } : null);
+      for (const fn of el._listeners.close || []) fn();
+    },
+  };
+  return el;
+};
 const get = id => elements.get(id) || elements.set(id, element()).get(id);
 const fakes = {
   document: {
-    activeElement: null, hidden: false, getElementById: get, querySelector: () => null, querySelectorAll: () => [],
+    title: '', activeElement: null, hidden: false, getElementById: get, querySelector: () => null, querySelectorAll: () => [],
     addEventListener: (type, f) => { on[type] = f; }, createElement: element, body: { append: d => dialogs.push(d) },
   },
   location: { search: '?sample', hash: '' }, history: { replaceState() {} }, localStorage: { getItem: () => null, setItem() {} },
   matchMedia: q => ({ matches: q.includes('reduced-motion') }), addEventListener() {},
+  fetch: () => { throw new Error('sample mode must not call fetch'); },
 };
 for (const [name, value] of Object.entries(fakes)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
 await import('../public/controller.js');
@@ -60,4 +75,55 @@ test('sending into the turn is offered only on the opencode lane', () => {
   choose('agy');
   press('m');
   assert.deepEqual(has(dialogs.at(-1).innerHTML, 'Message agy', 'Send after this turn', 'Send into this turn'), [true, true, false]);
+});
+
+test('Needs you lists inbox items with sender, time, first real line, no double count, and handles Answer, Alert, and Done in sample mode', async () => {
+  const triage = get('triage').innerHTML;
+  assert.equal(fakes.document.title, '(10) Fleet Controller');
+  assert.ok(triage.includes('Needs you <span class="count-pill">10</span>'));
+  assert.ok(triage.includes('anvil') && triage.includes('min ago') && triage.includes('Ready to push the branch'));
+  assert.ok(triage.includes('opencode') && triage.includes('All unit tests pass on the branch'));
+  assert.ok(!triage.includes('Fleet rules (FLEET.md'));
+  assert.ok(!triage.includes('fleet-admission'));
+  // Tracked message m4 appears once (as po-agent inbox item), not twice as Question.
+  assert.equal(triage.split('Merge now, or wait for the release note?').length - 1, 2); // title + visible text on one chip
+
+  // Open fleet-api alert: no Answer, has Select wire and Done; clicking Select wire picks wire.
+  on.click({ target: { closest: sel => (sel === '[data-need]' ? { dataset: { need: 'msg_sample_2' } } : null) } });
+  const alertDlg = dialogs.at(-1);
+  assert.ok(alertDlg.innerHTML.includes('Alert from fleet-api'));
+  assert.ok(!alertDlg.innerHTML.includes('value="answer"'));
+  assert.ok(alertDlg.innerHTML.includes('value="select"') && alertDlg.innerHTML.includes('Select wire'));
+  assert.ok(alertDlg.innerHTML.includes('value="done"'));
+  alertDlg.submit('select');
+  await new Promise(r => setTimeout(r, 0));
+  assert.match(get('insp-head').innerHTML, /wire/);
+
+  // Open normal message and submit Answer (in sample mode nothing is sent), then mark Done.
+  on.click({ target: { closest: sel => (sel === '[data-need]' ? { dataset: { need: 'msg_sample_1' } } : null) } });
+  const answerDlg = dialogs.at(-1);
+  assert.ok(answerDlg.innerHTML.includes('value="answer"') && answerDlg.innerHTML.includes('value="done"'));
+  answerDlg.submit('answer', { text: 'Looks good, push it.' });
+  await new Promise(r => setTimeout(r, 0));
+  assert.match(get('said').textContent, /Sample only/);
+
+  on.click({ target: { closest: sel => (sel === '[data-need]' ? { dataset: { need: 'msg_sample_1' } } : null) } });
+  const msgDlg = dialogs.at(-1);
+  msgDlg.submit('done');
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(fakes.document.title, '(9) Fleet Controller');
+  assert.ok(!get('triage').innerHTML.includes('msg_sample_1'));
+
+  // Hostile text in an opened inbox item is escaped as literal characters.
+  const p = ask({
+    title: 'Message from anvil',
+    message: 'From: anvil\nLine 1\n<img src=x onerror=alert(1)>',
+    fields: [{ id: 'text', label: 'Reply', required: true, rows: 4 }],
+    actions: [{ id: 'answer', label: 'Answer', tone: 'go' }, { id: 'done', label: 'Done', free: true }],
+  });
+  const hostileDlg = dialogs.at(-1);
+  assert.ok(hostileDlg.innerHTML.includes('&#60;img src=x onerror=alert(1)&#62;'));
+  assert.ok(!hostileDlg.innerHTML.includes('<img src=x'));
+  hostileDlg.submit('');
+  await p;
 });

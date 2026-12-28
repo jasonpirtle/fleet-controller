@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HUMAN, active, curve, layout, lines, moves, needs, stations } from '../public/controller-map.js';
+import { HUMAN, active, curve, layout, lines, moves, needs, parseInboxItem, stations } from '../public/controller-map.js';
 import { sample } from '../public/controller-sample.js';
 
 const now = Date.parse('2026-12-27T12:00:00Z');
@@ -56,9 +56,65 @@ test('repeat hand-offs share one line, and old ones drop off', () => {
   assert.equal(only.count, 2);
 });
 
-test('the tray lists approvals, blocked tickets, questions and lost messages', () => {
-  assert.deepEqual(needs(data).map(n => n.kind), ['Approval', 'Blocked', 'Blocked', 'Question']);
+test('the tray lists approvals, blocked tickets, inbox items, questions and lost messages', () => {
+  assert.deepEqual(needs(data).map(n => n.kind), ['Approval', 'Blocked', 'Blocked', 'Inbox', 'Alert', 'Inbox', 'Inbox', 'Inbox']);
+  assert.equal(needs({ handshakes: [{ msg_id: 'm', sender: 'pm', recipient: HUMAN, state: 'sent', topic: 'q', created_at: now }] })[0].kind, 'Question');
   assert.equal(needs({ handshakes: [{ msg_id: 'm', recipient: 'pt', state: 'dead', topic: 't' }] })[0].kind, 'Undelivered');
+});
+
+test('inbox parsing strips rules and headers, skips rules-only items, guards alerts, and deduplicates handshakes', () => {
+  const rulesOnly = {
+    id: 'msg_rules',
+    sessionID: 'ses_human-supervisor_inbox_home',
+    time: { created: now },
+    payload: { text: 'Fleet rules (FLEET.md, supplied for you -- do not go looking for the file):\n- rule 1\n---\n' },
+  };
+  assert.equal(parseInboxItem(rulesOnly), null);
+
+  const withHeaders = {
+    id: 'msg_hdr',
+    sessionID: 'ses_human-supervisor_inbox_home',
+    time: { created: now - 120_000 },
+    payload: {
+      text: 'Fleet rules (FLEET.md, supplied for you -- do not go looking for the file):\n- rule 1\n---\nFrom: anvil | Ticket: tkt_1\nFirst real line\n<img src=x onerror=alert(1)>\n[fleet-admission:00000000-0000-0000-0000-000000000001]',
+    },
+  };
+  const parsed = parseInboxItem(withHeaders, new Set(['anvil', 'wire']));
+  assert.equal(parsed.sender, 'anvil');
+  assert.equal(parsed.replyTo, 'anvil');
+  assert.equal(parsed.firstLine, 'First real line');
+  assert.ok(parsed.body.includes('<img src=x onerror=alert(1)>'));
+  assert.ok(!parsed.body.includes('fleet-admission'));
+
+  const noFrom = parseInboxItem({ id: 'msg_nofrom', time: { created: now }, payload: { text: 'Plain message' } });
+  assert.equal(noFrom.replyTo, null);
+  assert.equal(noFrom.firstLine, 'Plain message');
+
+  const alertKnown = parseInboxItem({
+    id: 'msg_alert1',
+    time: { created: now },
+    payload: { text: 'From: fleet-api\nESCALATION m1: wire missed.\n- intended recipient: wire (lane claude-cli)\n- original sender: pm; topic: Build check' },
+  }, new Set(['wire']));
+  assert.equal(alertKnown.isAlert, true);
+  assert.equal(alertKnown.replyTo, null);
+  assert.equal(alertKnown.aboutAgent, 'wire');
+  assert.equal(alertKnown.topic, 'Build check');
+
+  const alertUnknown = parseInboxItem({
+    id: 'msg_alert2',
+    time: { created: now },
+    payload: { text: 'From: fleet-api\nESCALATION m2: rogue missed.\n- intended recipient: rogue (lane claude-cli)' },
+  }, new Set(['wire']));
+  assert.equal(alertUnknown.aboutAgent, null);
+
+  const deduped = needs({
+    agents: [{ agent: 'po-agent', roles: [] }],
+    inbox: [{ id: 'msg_dup', sessionID: 'ses_human-supervisor_inbox_home', time: { created: now }, payload: { text: 'From: po-agent\nShip it?' } }],
+    handshakes: [{ msg_id: 'send_dup', item_id: 'msg_dup', sender: 'po-agent', recipient: HUMAN, state: 'sent', topic: 'Ship it?', created_at: now }],
+  });
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].kind, 'Inbox');
+  assert.equal(deduped[0].handshakeId, 'send_dup');
 });
 
 test('every station has its own place inside the map', () => {
