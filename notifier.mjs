@@ -6,9 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { needs } from './public/controller-map.js';
 
-export const ALLOWED_INBOX_SESSION = 'ses_human-supervisor_inbox_home';
+export const TOAST_APP_ID = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';
 
 export const PS_TOAST_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
   '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null',
   '[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null',
   '$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)',
@@ -16,12 +17,11 @@ export const PS_TOAST_SCRIPT = [
   '$nodes.Item(0).AppendChild($xml.CreateTextNode($env:FLEET_NOTIFY_TITLE)) > $null',
   '$nodes.Item(1).AppendChild($xml.CreateTextNode($env:FLEET_NOTIFY_BODY)) > $null',
   '$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)',
-  "$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe'",
+  `$app = '${TOAST_APP_ID}'`,
   '[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show($toast)',
 ].join('; ');
 
 const NOTIFY_KINDS = new Set(['Approval', 'Blocked', 'Inbox', 'Alert', 'Question']);
-const MAX_SEEN = 2000;
 
 export function isNotifyDisabled(value) {
   return ['off', 'false', '0'].includes(String(value ?? '').trim().toLowerCase());
@@ -60,11 +60,13 @@ function keysOf(item) {
 
 function formatSingle(item) {
   if (item.kind === 'Inbox') {
-    return { title: `Message from ${singleLine(item.sender || 'agent', 48)}`, body: singleLine(item.topic || item.text) };
+    const who = singleLine(item.sender || 'agent', 48);
+    if (item.topic) return { title: `New message from ${who}`, body: singleLine(item.topic) };
+    return { title: 'Fleet Controller', body: item.sender ? `New message from ${who}` : 'New message in inbox' };
   }
   if (item.kind === 'Alert') {
     const who = item.aboutAgent ? ` (${singleLine(item.aboutAgent, 32)})` : '';
-    return { title: `Alert from ${singleLine(item.sender || 'fleet-api', 40)}${who}`, body: singleLine(item.topic || item.text) };
+    return { title: `Alert from ${singleLine(item.sender || 'fleet-api', 40)}${who}`, body: item.topic ? singleLine(item.topic) : 'Needs your attention' };
   }
   if (item.kind === 'Blocked') {
     return { title: `Blocked: ${singleLine(item.agent || 'ticket', 48)}`, body: singleLine(item.text) };
@@ -94,10 +96,11 @@ function readState(statePath) {
   return { initialized: false, seen: [] };
 }
 
+let writeSeq = 0;
 function writeState(statePath, state) {
   fs.mkdirSync(path.dirname(statePath), { recursive: true });
-  const tmp = `${statePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ initialized: state.initialized, seen: state.seen.slice(-MAX_SEEN) }));
+  const tmp = `${statePath}.${process.pid}.${Date.now()}.${++writeSeq}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({ initialized: state.initialized, seen: state.seen }));
   fs.renameSync(tmp, statePath);
 }
 
@@ -109,15 +112,17 @@ async function fetchJson(url, timeoutMs) {
 
 export function createNotifier({
   fleetUrl,
-  statePath = defaultStatePath(),
-  sendToast = msg => sendWindowsToast(msg, { platform, env }),
+  statePath,
+  sendToast,
   env = process.env,
   platform = process.platform,
   log = console.error,
   timeoutMs = 10_000,
 }) {
+  const resolvedStatePath = statePath || defaultStatePath(env);
+  const deliver = sendToast || (msg => sendWindowsToast(msg, { platform, env }));
   let failedOnce = false;
-  let state = readState(statePath);
+  let state = readState(resolvedStatePath);
   let checking = null;
 
   const enabled = () => platform === 'win32' && !isNotifyDisabled(env.FLEET_CONTROLLER_NOTIFY);
@@ -137,21 +142,26 @@ export function createNotifier({
       return { offline: true };
     }
 
+    if (![inboxRes, permRes, ticketRes, handshakeRes].every(r => Array.isArray(r?.data))) {
+      return { offline: true };
+    }
+
     const items = needs({
-      inbox: Array.isArray(inboxRes?.data) ? inboxRes.data : [],
+      inbox: inboxRes.data,
       inboxSessionId: inboxRes?.session_id || null,
-      permissions: Array.isArray(permRes?.data) ? permRes.data : [],
-      tickets: Array.isArray(ticketRes?.data) ? ticketRes.data : [],
-      handshakes: Array.isArray(handshakeRes?.data) ? handshakeRes.data : [],
+      permissions: permRes.data,
+      tickets: ticketRes.data,
+      handshakes: handshakeRes.data,
       agents: Array.isArray(agentsRes?.data) ? agentsRes.data : [],
     }).filter(it => NOTIFY_KINDS.has(it.kind));
 
     const seenSet = new Set(state.seen);
+    const currentKeys = [...new Set(items.flatMap(keysOf))];
     let message = null;
 
     if (!state.initialized) {
-      state = { initialized: true, seen: [...new Set(items.flatMap(keysOf))] };
-      writeState(statePath, state);
+      state = { initialized: true, seen: currentKeys };
+      writeState(resolvedStatePath, state);
       if (items.length > 0) {
         message = {
           title: 'Fleet Controller',
@@ -160,16 +170,18 @@ export function createNotifier({
       }
     } else {
       const fresh = items.filter(it => !keysOf(it).some(k => seenSet.has(k)));
+      const changed = currentKeys.length !== state.seen.length || currentKeys.some(k => !seenSet.has(k));
+      if (changed) {
+        state = { initialized: true, seen: currentKeys };
+        writeState(resolvedStatePath, state);
+      }
       if (fresh.length === 0) return { notified: false };
-      for (const it of fresh) for (const k of keysOf(it)) seenSet.add(k);
-      state = { initialized: true, seen: [...seenSet] };
-      writeState(statePath, state);
       message = fresh.length === 1 ? formatSingle(fresh[0]) : formatBatch(fresh);
     }
 
     if (!message) return { notified: false };
     try {
-      await sendToast(message);
+      await deliver(message);
       failedOnce = false;
       return { notified: true, message };
     } catch (e) {

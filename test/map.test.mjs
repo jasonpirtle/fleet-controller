@@ -76,15 +76,20 @@ test('inbox parsing strips rules and headers, skips rules-only items, guards ale
     sessionID: 'ses_human-supervisor_inbox_home',
     time: { created: now - 120_000 },
     payload: {
-      text: 'Fleet rules (FLEET.md, supplied for you -- do not go looking for the file):\n- rule 1\n---\nFrom: anvil | Ticket: tkt_1\nFirst real line\n<img src=x onerror=alert(1)>\n[fleet-admission:00000000-0000-0000-0000-000000000001]',
+      text: 'Fleet rules (FLEET.md, supplied for you -- do not go looking for the file):\n- rule 1\n---\nFrom: anvil | Ticket: tkt_1 | Topic: Build status\nFirst real line\n<img src=x onerror=alert(1)>\n[fleet-admission:00000000-0000-0000-0000-000000000001]',
     },
   };
   const parsed = parseInboxItem(withHeaders, new Set(['anvil', 'wire']));
   assert.equal(parsed.sender, 'anvil');
   assert.equal(parsed.replyTo, 'anvil');
+  assert.equal(parsed.topic, 'Build status');
   assert.equal(parsed.firstLine, 'First real line');
   assert.ok(parsed.body.includes('<img src=x onerror=alert(1)>'));
   assert.ok(!parsed.body.includes('fleet-admission'));
+
+  const noTopic = parseInboxItem({ id: 'msg_notopic', time: { created: now }, payload: { text: 'From: anvil\nOne-line secret message' } }, new Set(['anvil']));
+  assert.equal(noTopic.topic, null);
+  assert.equal(noTopic.firstLine, 'One-line secret message');
 
   const noFrom = parseInboxItem({ id: 'msg_nofrom', time: { created: now }, payload: { text: 'Plain message' } });
   assert.equal(noFrom.replyTo, null);

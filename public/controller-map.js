@@ -131,9 +131,15 @@ export function parseInboxItem(item, roster = null) {
   if (!lines.length) return null;
 
   let rawSender = null;
+  let headerTopic = null;
   const fromMatch = /^From:\s*(.+)$/.exec(lines[0]);
   if (fromMatch) {
-    rawSender = fromMatch[1].split('|')[0].trim() || null;
+    const parts = fromMatch[1].split('|').map(s => s.trim());
+    rawSender = parts[0] || null;
+    for (const part of parts.slice(1)) {
+      const tm = /^Topic:\s*(.+)$/i.exec(part);
+      if (tm) { headerTopic = tm[1].trim(); break; }
+    }
     lines = stripRules(lines.slice(1));
   }
   if (!lines.length && !rawSender) return null;
@@ -145,6 +151,7 @@ export function parseInboxItem(item, roster = null) {
   const topicMatch = isAlert ? /^- original sender:\s*[^;\n]+;\s*topic:\s*(.+)$/m.exec(rest) : null;
   const aboutAgent = isAlert ? safeAgent(recipMatch?.[1]?.trim(), roster) : null;
   const replyTo = isAlert ? null : safeAgent(rawSender, roster);
+  const explicitTopic = (isAlert ? topicMatch?.[1]?.trim() : null) || headerTopic || null;
 
   return {
     id: item.id,
@@ -153,7 +160,7 @@ export function parseInboxItem(item, roster = null) {
     replyTo,
     isAlert,
     aboutAgent,
-    topic: (topicMatch?.[1]?.trim() || firstReal).slice(0, 120),
+    topic: explicitTopic ? explicitTopic.slice(0, 120) : null,
     firstLine: firstReal,
     body,
     at: ms(item?.time?.created ?? item?.created_at ?? 0),
