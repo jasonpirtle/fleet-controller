@@ -65,6 +65,8 @@ export function stations({ agents = [], context = [], usage = [], drivers = [], 
       model: a.model || 'unknown model', lane: row?.lane || a.lane || '', avatar: a.avatar || null,
       session: row?.session_id || null, tokens: row?.tokens ?? 0, limit: row?.limit || 150_000,
       today: today.get(a.agent) ?? null, lastAt, ticket: blockedOn.get(a.agent)?.id || row?.last_ticket || null,
+      currentTickets: tickets.filter(t => !['done', 'cancelled'].includes(String(t.state || '').toLowerCase()) &&
+        (t.builder === a.agent || t.reviewer === a.agent)),
     };
   });
 }

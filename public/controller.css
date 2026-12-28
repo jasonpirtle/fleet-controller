@@ -825,6 +825,30 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .act-btn[data-state="done"] { border-color: var(--ok); background: var(--ok-soft); }
 .act-btn[data-state="error"] { border-color: var(--crit); background: var(--crit-soft); }
 
+.hover-card {
+  position: fixed;
+  z-index: 70;
+  width: min(360px, calc(100vw - 24px));
+  max-height: min(420px, calc(100vh - 24px));
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: #12161f;
+  box-shadow: var(--shadow);
+  display: grid;
+  gap: 8px;
+  pointer-events: auto;
+}
+.hover-card[hidden] { display: none; }
+.hover-card h2 { font-size: 13px; }
+.hover-card p { margin: 0; font-size: 12px; line-height: 1.4; color: var(--text-2); }
+.hover-card .hover-message { padding: 8px; border: 1px solid var(--border); border-radius: 8px; overflow-wrap: anywhere; }
+.hover-card .hover-message p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.hover-card .hover-who { color: var(--text-3); font: 11px var(--mono); margin-bottom: 3px; }
+.hover-ticket { font: 11px var(--mono); color: #c7d2fe; }
+.act-msg a { color: #a5b4fc; text-decoration: underline; }
+
 /* Topology */
 .topo-wrap { flex: 1; min-height: 0; }
 .topo-canvas { overflow: auto; }

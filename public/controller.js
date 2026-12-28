@@ -2,6 +2,7 @@ import { SOURCES, connectionText, h, load } from './controller-api.js';
 import * as A from './controller-actions.js';
 import { ask } from './controller-dialog.js';
 import { COLUMNS, HEALTH, HUMAN, SIZE, active, ago, compact, curve, layout, lines, moves, needs, stations } from './controller-map.js';
+import { activityHtml, currentTickets } from './controller-hover.js';
 
 const $ = id => document.getElementById(id);
 const SAMPLE = new URLSearchParams(location.search).has('sample');
@@ -77,6 +78,9 @@ const bar = pct => `<div class="bar-track"><div class="bar-fill" data-width="${M
 const face = (s, cls) => (picture(s.avatar) ? `<div class="${cls}" data-picture="${h(s.avatar)}"></div>` : `<div class="${cls}" data-color="${colorOf(s.role)}" aria-hidden="true">${h(initials(s.name))}</div>`);
 const nameOf = id => (id === HUMAN ? 'You' : id);
 const kindOf = m => (m.kind === 'ticket' ? 'ticket' : 'msg');
+const ticketBrief = s => s.currentTickets?.length
+  ? `${s.currentTickets[0].id}${s.currentTickets.length > 1 ? ` +${s.currentTickets.length - 1}` : ''}`
+  : 'no open ticket';
 const modelOf = s => s.model.split('/').pop();
 const chips = (name, options) => options.map(([id, label]) => `<button type="button" class="chip${filter[name] === id ? ' active' : ''}" id="${name}-${id}" data-filter="${name}" data-value="${id}" aria-pressed="${filter[name] === id}">${label}</button>`).join('');
 
@@ -98,7 +102,7 @@ function card(s, near, now) {
   const pct = used(s), last = view.list.find(m => m.to === s.id), out = view.list.find(m => m.from === s.id), c = condition(s);
   return `<article class="card${s.id === selected ? ' selected' : ''}${near.has(s.id) || c || s.working ? '' : ' dim'}${c?.tone === 'crit' ? ' is-crit' : ''}${s.working ? ' is-working' : ''}${s.blocked ? ' is-blocked' : ''}" role="button" tabindex="0" data-agent="${h(s.id)}" data-focus="card-${h(s.id)}" aria-pressed="${s.id === selected}" aria-label="${h(`${s.name}, ${s.role}, ${spoken(s)}, ${pct}% of context used`)}">
     <div class="card-top"><div class="card-id">${face(s, 'avatar')}<div><div class="card-name">${h(s.name)}</div><div class="card-role">${h(s.role)} · ${h(modelOf(s))}</div></div></div></div>
-    <div class="card-badges">${pills(s)}<span class="age">${s.lastAt ? h(ago(s.lastAt, now)) : ''}</span>${s.ticket ? `<span class="pill neutral mono" title="${h(s.ticket)}">${h(s.ticket.slice(0, 16))}${s.ticket.length > 16 ? '…' : ''}</span>` : ''}</div>
+    <div class="card-badges">${pills(s)}<span class="age">${s.lastAt ? h(ago(s.lastAt, now)) : ''}</span><span class="pill neutral mono" title="${h(ticketBrief(s))}">${h(ticketBrief(s).slice(0, 22))}</span></div>
     <p class="card-snippet">${h(last ? last.text : 'No hand-offs yet.')}</p>
     <div class="mini-ctx"><div class="mini-ctx-meta${pct >= 100 ? ' crit' : ''}"><span>Context</span><span>${pct}%${pct >= 100 ? ' · over limit' : ''}</span></div>${bar(pct)}</div>
     <div class="card-links"><span>${last ? `← ${h(nameOf(last.from))}` : ''}</span><span>${out ? `→ ${h(nameOf(out.to))}` : ''}</span></div></article>`;
@@ -135,7 +139,7 @@ function drawTopology() {
       const name = n.name.length > 16 ? `${n.name.slice(0, 15)}…` : n.name;
       const box = (kind, gap) => `<rect class="${kind}" x="${x - gap}" y="${y - gap}" width="${SIZE.w + gap * 2}" height="${SIZE.h + gap * 2}" rx="${11 + gap}"/>`;
       // Working with something wrong takes two lines: both words and the percentage do not fit on one.
-      const says = you ? ['Requests, answers'] : [...(n.working && c ? ['Working'] : []), `${c?.text || running(n)} · ${used(n)}%`];
+      const says = you ? ['Requests, answers'] : [...(n.working && c ? ['Working'] : []), `${c?.text || running(n)} · ${used(n)}%`, ticketBrief(n)];
       const top = says.length > 1 ? n.y - 11 : n.y - 4;
       return `<g class="${cls}" ${you ? '' : `role="button" tabindex="0" data-agent="${h(n.id)}" data-focus="node-${h(n.id)}"`} aria-label="${h(you ? 'You' : `${n.name}, ${n.role}, ${spoken(n)}`)}">${box('t-box', 0)}${n.id === selected ? box('t-ring', 4.5) : ''}${you ? '' : box('t-focus', 9)}
         ${n.blocked ? `<rect class="t-bar" x="${x + 3}" y="${y + 9}" width="4.5" height="${SIZE.h - 18}" rx="2"/><g transform="translate(${x + 10} ${top - 12})">${STOP_SIGN}</g>`
@@ -147,14 +151,20 @@ function drawTopology() {
 const clock = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 function drawActivity(now) {
   const rows = [
-    ...view.list.map(m => ({ at: m.at, kind: kindOf(m), route: `${nameOf(m.from)} → ${nameOf(m.to)}`, text: m.text, agent: m.to === HUMAN ? m.from : m.to })),
+    ...view.list.map(m => ({ at: m.at, kind: kindOf(m), route: `${nameOf(m.from)} → ${nameOf(m.to)}`, text: m.text, agent: m.to === HUMAN ? m.from : m.to, ticket: m.ticket })),
     ...view.all.filter(condition).map(s => ({ at: s.lastAt || now, kind: 'alert', route: s.name, text: condition(s).text === 'Context full' ? `Context is ${used(s)}% of its limit. Clear it before its next task.` : HEALTH[s.state], agent: s.id })),
     ...did.map(d => ({ at: d.at, kind: 'you', route: 'You', text: `${d.what}: ${d.result}`, agent: d.agent, bad: !d.ok })),
   ].filter(r => filter.act === 'all' || r.kind === filter.act).sort((a, b) => b.at - a.at).slice(0, 200);
   put($('act-chips'), chips('act', [['all', 'All'], ['ticket', 'Tickets'], ['msg', 'Messages'], ['alert', 'Alerts'], ['you', 'You did']]));
   $('act-count').textContent = `${rows.length} ${rows.length === 1 ? 'event' : 'events'}`;
   const word = { ticket: ['info', 'ticket'], msg: ['neutral', 'message'], alert: ['crit', 'alert'], you: ['ok', 'you'] };
-  put($('activity'), rows.map((r, i) => `<div class="act-row" role="button" tabindex="0" data-agent="${h(r.agent || '')}" data-focus="row-${i}"><time class="act-time" datetime="${new Date(r.at).toISOString()}" title="${h(ago(r.at, now))}">${now - r.at > 86400_000 ? h(ago(r.at, now)) : clock(r.at)}</time><span><span class="pill ${r.bad ? 'crit' : word[r.kind][0]}">${word[r.kind][1]}</span></span><span class="act-route">${h(r.route)}</span><span class="act-msg" title="${h(r.text)}">${h(r.text)}</span></div>`).join('') || '<p class="act-row">Nothing yet.</p>');
+  put($('activity'), rows.map((r, i) => {
+    const ticket = (data.tickets || []).find(t => t.id === r.ticket);
+    const text = String(r.text ?? '');
+    const repo = /fleet-api/i.test(text) ? 'fleet-api' : /\baIOS\b/i.test(text) ? 'aIOS'
+      : /fleet-api/i.test(ticket?.workspace || '') ? 'fleet-api' : /\baIOS\b/i.test(ticket?.workspace || '') ? 'aIOS' : null;
+    return `<div class="act-row" role="button" tabindex="0" data-agent="${h(r.agent || '')}" data-focus="row-${i}"><time class="act-time" datetime="${new Date(r.at).toISOString()}" title="${h(ago(r.at, now))}">${now - r.at > 86400_000 ? h(ago(r.at, now)) : clock(r.at)}</time><span><span class="pill ${r.bad ? 'crit' : word[r.kind][0]}">${word[r.kind][1]}</span></span><span class="act-route">${h(r.route)}</span><span class="act-msg" title="${h(text)}">${activityHtml(text, repo)}</span></div>`;
+  }).join('') || '<p class="act-row">Nothing yet.</p>');
 }
 
 function drawInspector(now) {
@@ -185,10 +195,50 @@ function draw() {
   for (const v of VIEWS) $(`view-${v}`).classList.toggle('active', v === page);
   drawTriage(); drawInspector(now);
   if (page === 'board') drawBoard(now); else if (page === 'topology') drawTopology(); else drawActivity(now);
+  if (hoverAgent && globalThis.CSS?.escape) hoverTarget = document.querySelector(`.card[data-agent="${CSS.escape(hoverAgent)}"], .t-node[data-agent="${CSS.escape(hoverAgent)}"]`) || hoverTarget;
   // Only a hand-off that arrived since the last look gets a pulse; the first look is history.
   if (seen) for (const m of list) if (!seen.has(m.id)) pulse(m);
   seen = new Set(list.map(m => m.id));
 }
+
+const hoverCache = new Map();
+let hoverAgent = null, hoverTarget = null;
+function messageText(m) {
+  const content = Array.isArray(m.content) ? m.content.filter(p => p.type === 'text').map(p => p.text).join('\n') : '';
+  return String(m.text || content || '').trim();
+}
+function showHover(target) {
+  const id = target?.dataset.agent, s = id && agentNow(id), card = $('hover-card');
+  if (!s) return;
+  hoverAgent = id; hoverTarget = target;
+  const open = currentTickets(data.tickets, id);
+  const ticketHtml = `<p class="hover-ticket">${open.length ? open.map(t => `${h(t.id)} · ${h(t.stage || t.state || 'open')}`).join('<br>') : 'no open ticket'}</p>`;
+  const messagesHtml = messages => messages.length
+    ? messages.map(m => `<div class="hover-message"><div class="hover-who">${h(m.who)}</div><p>${h(m.text)}</p></div>`).join('')
+    : '<p>No messages with text in the standing inbox.</p>';
+  const render = (status, messages = []) => {
+    if (hoverAgent !== id) return;
+    card.innerHTML = `<h2>${h(s.name)}</h2>${ticketHtml}<p class="hover-limit">Standing inbox only; not ticket or project sessions.</p>${status === 'loading' ? '<p>Loading latest messages…</p>' : status === 'error' ? '<p>Could not read messages.</p>' : messagesHtml(messages)}`;
+    card.hidden = false;
+    const r = target.getBoundingClientRect?.() || { left: 12, bottom: 12 }, width = globalThis.innerWidth || 1024, height = globalThis.innerHeight || 768;
+    const w = Math.min(360, width - 24);
+    card.style.left = `${Math.max(12, Math.min(width - w - 12, r.left))}px`;
+    card.style.top = `${Math.max(12, Math.min(height - Math.min(card.offsetHeight || 240, height - 24) - 12, r.bottom + 8))}px`;
+  };
+  if (!s.session) return render('error'), card.querySelector('p:last-child').textContent = 'No session is available for this agent.';
+  if (SAMPLE) return render('ready', [{ who: 'assistant', text: 'Sample standing-inbox message. No data was fetched.' }]);
+  const cached = hoverCache.get(s.session);
+  if (cached) return render(cached.error ? 'error' : 'ready', cached.messages || []);
+  render('loading');
+  A.send({ method: 'GET', path: `/api/sessions/${encodeURIComponent(s.session)}/messages` }).then(r => {
+    if (!r.ok) { hoverCache.set(s.session, { error: true }); return render('error'); }
+    const messages = (r.body?.data || []).map(m => ({ who: m.role || m.type || 'message', text: messageText(m) }))
+      .filter(m => m.text && ['user', 'assistant'].includes(m.who)).slice(0, 3);
+    hoverCache.set(s.session, { messages });
+    render('ready', messages);
+  }).catch(() => { hoverCache.set(s.session, { error: true }); render('error'); });
+}
+function closeHover() { hoverAgent = null; hoverTarget = null; $('hover-card').hidden = true; }
 
 function pulse(m) {
   if (calm.matches) return;
@@ -425,6 +475,7 @@ $('palette').addEventListener('keydown', e => {
 
 document.addEventListener('click', e => {
   const on = sel => e.target.closest(sel);
+  if (on('#activity a')) return;
   const doing = on('[data-do]'), need = on('[data-need]'), row = on('[data-row]'), chip = on('[data-filter]'), tab = on('[data-view]'), agent = on('[data-agent]');
   closeWheel();
   if (e.target === $('palette')) return $('palette').close();
@@ -437,9 +488,27 @@ document.addEventListener('click', e => {
   if (on('#open-palette')) return openPalette();
   if (on('#simulate')) return pulse(view.links[Math.floor(Math.random() * view.links.length)]);
   if (!agent) return;
+  showHover(agent);
   pick(agent.dataset.agent);
   // On a narrow screen the controls sit below the board, so go to them.
   if (matchMedia('(max-width: 1060px)').matches) document.querySelector('.inspector').scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth' });
+});
+document.addEventListener('pointerover', e => {
+  const agent = e.target.closest?.('.card[data-agent], .t-node[data-agent]');
+  if (agent && agent !== hoverTarget) showHover(agent);
+});
+document.addEventListener('pointerout', e => {
+  if (!hoverTarget) return;
+  const next = e.relatedTarget;
+  if (next === hoverTarget || hoverTarget.contains(next) || $('hover-card').contains(next)) return;
+  closeHover();
+});
+document.addEventListener('focusin', e => {
+  const agent = e.target.closest?.('.card[data-agent], .t-node[data-agent]');
+  if (agent) showHover(agent);
+});
+document.addEventListener('focusout', e => {
+  if (hoverTarget && !hoverTarget.contains(e.relatedTarget) && !$('hover-card').contains(e.relatedTarget)) closeHover();
 });
 document.addEventListener('contextmenu', e => {
   const agent = e.target.closest('.card[data-agent], .t-node[data-agent]');
@@ -447,6 +516,7 @@ document.addEventListener('contextmenu', e => {
   e.preventDefault(); down = false; pick(agent.dataset.agent); openWheel(e.clientX, e.clientY);
 });
 document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('hover-card').hidden) { closeHover(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); return $('palette').open ? $('palette').close() : document.querySelector('dialog[open]') || openPalette(); }
   if (e.key === 'Escape') closeWheel();
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || document.querySelector('dialog[open]') || e.target.closest?.('input, textarea, select')) return;

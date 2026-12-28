@@ -30,10 +30,10 @@ export function sample(now = Date.now()) {
     drivers: [],
     permissions: [{ id: 'per_1', driver: 'claude', sessionId: 'sample:anvil', title: 'anvil wants to run: npm install' }],
     tickets: [
-      { id: 'tkt_sample1', request: 'Keep a clear request when an agent is busy', from: 'human-supervisor', state: 'open', stage: 'test', hops: [hop('route', 'opencode-pm', 64), hop('build', 'anvil', 51), hop('test', 'opencode', 6, 'running')] },
-      { id: 'tkt_sample2', request: 'Show tokens used on the Agents page', from: 'human-supervisor', state: 'blocked', stage: 'build', error: 'wire needs a decision: 7 days or 30 days of usage?', hops: [hop('route', 'opencode-pm', 120), hop('build', 'wire', 40, 'failed')] },
+      { id: 'tkt_sample1', request: 'Keep a clear request when an agent is busy', from: 'human-supervisor', state: 'open', stage: 'test', builder: 'anvil', reviewer: 'opencode', hops: [hop('route', 'opencode-pm', 64), hop('build', 'anvil', 51), hop('test', 'opencode', 6, 'running')] },
+      { id: 'tkt_sample2', request: 'Show tokens used on the Agents page', from: 'human-supervisor', state: 'blocked', stage: 'build', builder: 'wire', error: 'wire needs a decision: 7 days or 30 days of usage?', hops: [hop('route', 'opencode-pm', 120), hop('build', 'wire', 40, 'failed')] },
       { id: 'tkt_sample3', request: 'Time limits for test runs', from: 'opencode-pm', state: 'done', stage: 'done', hops: [hop('build', 'devops-engineer', 200), hop('test', 'agy', 130), hop('decide', 'po-agent', 88)] },
-      { id: 'tkt_sample4', request: 'Retry a lost message once', from: 'human-supervisor', state: 'blocked', stage: 'build', error: 'forge needs a decision: retry at once, or after a minute?', hops: [hop('route', 'opencode-pm', 75), hop('build', 'forge', 45, 'failed')] },
+      { id: 'tkt_sample4', request: 'Retry a lost message once', from: 'human-supervisor', state: 'blocked', stage: 'build', builder: 'forge', error: 'forge needs a decision: retry at once, or after a minute?', hops: [hop('route', 'opencode-pm', 75), hop('build', 'forge', 45, 'failed')] },
     ],
     handshakes: [
       msg('m1', 'opencode', 'anvil', 'Test 4 fails on a restart: can you look?', 3, 'sent', ['input']),

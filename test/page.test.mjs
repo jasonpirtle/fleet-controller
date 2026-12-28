@@ -61,3 +61,11 @@ test('sending into the turn is offered only on the opencode lane', () => {
   press('m');
   assert.deepEqual(has(dialogs.at(-1).innerHTML, 'Message agy', 'Send after this turn', 'Send into this turn'), [true, true, false]);
 });
+
+test('opening an agent card in sample mode shows its ticket and sample inbox without fetching', () => {
+  choose('forge');
+  assert.equal(get('hover-card').hidden, false);
+  assert.match(get('hover-card').innerHTML, /tkt_sample4/);
+  assert.match(get('hover-card').innerHTML, /standing-inbox message/);
+  assert.match(get('hover-card').innerHTML, /not ticket or project sessions/);
+});
