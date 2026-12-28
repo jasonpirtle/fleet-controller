@@ -10,6 +10,11 @@ async function start(t, status = 200, opts = {}) {
   const fleet = http.createServer(async (req, res) => {
     let text = '';
     for await (const c of req) text += c;
+    if (req.method === 'GET' && req.url === '/agents/human-supervisor/inbox') {
+      if (opts.inboxHandler) return opts.inboxHandler(req, res);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ session_id: 'ses_human-supervisor_inbox_home', data: [] }));
+    }
     seen.push([req.method, req.url, text ? JSON.parse(text) : null]);
     if (status === null) return;
     res.writeHead(status, { 'content-type': 'application/json' });
@@ -43,6 +48,7 @@ test('every button reaches exactly one fleet-api route', async t => {
     [A.cancelTicket('tkt_1', ''), 'POST', '/tickets/tkt_1/cancel', {}],
     [A.permit('p1', false), 'POST', '/permissions/p1/reply', { allow: false }],
     [A.ack('send-1'), 'POST', '/handshakes/send-1/ack', { agent: from }],
+    [A.dismissInbox('ses_human-supervisor_inbox_home', 'msg_1'), 'DELETE', '/sessions/ses_human-supervisor_inbox_home/inbox/msg_1', null],
   ];
   for (const [request, ...want] of cases) {
     assert.equal((await A.send(request, page)).ok, true, want[1]);
@@ -66,6 +72,27 @@ test('a write from another site, of another kind, or with extra fields never rea
   for (const p of ['/api/agents/a%2Fb/clear', '/api/agents/..%2Fhomes/clear', '/api/agents/a/launch', '/api/homes/activate', '/api/service/start', '/api/sessions/a']) assert.equal(await status(p, init('{}')), 405, p);
   assert.equal(await status('/api/sessions/a', init('{}', {}, 'DELETE')), 405);
   assert.deepEqual(seen, []);
+});
+
+test('inbox delete refuses any other session, unreadable session_id, or wrong origin without forwarding', async t => {
+  const { base, seen, page } = await start(t);
+  assert.equal((await fetch(`${base}/api/sessions/ses_human-supervisor_inbox_home/inbox/msg_1`, { method: 'DELETE' })).status, 403);
+  assert.equal((await fetch(`${base}/api/sessions/ses_human-supervisor_inbox_home/inbox/msg_1`, { method: 'DELETE', headers: { origin: 'http://evil.example' } })).status, 403);
+  assert.equal((await page('/api/sessions/ses_other_agent/inbox/msg_1', { method: 'DELETE' })).status, 403);
+  assert.equal((await page('/api/sessions/ses_anvil_inbox_home/inbox/msg_1', { method: 'DELETE' })).status, 403);
+  assert.deepEqual(seen, []);
+
+  const badId = await start(t, 200, { inboxHandler: (req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"data":[]}'); } });
+  assert.equal((await badId.page('/api/sessions/ses_human-supervisor_inbox_home/inbox/msg_1', { method: 'DELETE' })).status, 502);
+  assert.deepEqual(badId.seen, []);
+
+  const mismatch = await start(t, 200, { inboxHandler: (req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"session_id":"ses_different","data":[]}'); } });
+  assert.equal((await mismatch.page('/api/sessions/ses_human-supervisor_inbox_home/inbox/msg_1', { method: 'DELETE' })).status, 403);
+  assert.deepEqual(mismatch.seen, []);
+
+  const offline = await start(t, 200, { inboxHandler: (req, res) => { res.writeHead(500); res.end('{"error":"down"}'); } });
+  assert.equal((await offline.page('/api/sessions/ses_human-supervisor_inbox_home/inbox/msg_1', { method: 'DELETE' })).status, 502);
+  assert.deepEqual(offline.seen, []);
 });
 
 test('a refusal says why, and a timeout is not called a failure', async t => {
