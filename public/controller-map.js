@@ -4,6 +4,8 @@ const DAY_MS = 24 * 3600_000;
 const LINE_MS = 6 * 3600_000;
 export const HUMAN = 'human-supervisor';
 const RULES_START = 'Fleet rules (FLEET.md, supplied for you -- do not go looking for the file):';
+const FROM_HEADER = /^From:\s*([A-Za-z0-9][\w.-]{0,63})(?:\s*\||\s*$)/;
+const UNCLOSED_RULES_NOTE = 'Message not shown (unclosed rules header).';
 const ADMISSION_LINE = /^\[fleet-admission:[^\]]+\]$/;
 const AGENT_NAME = /^[A-Za-z0-9][\w.-]{0,63}$/;
 
@@ -114,7 +116,11 @@ function stripRules(list) {
   const lines = trimBlank(list);
   if (!lines.length || !lines[0].startsWith(RULES_START)) return lines;
   const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
-  return end === -1 ? [] : trimBlank(lines.slice(end + 1));
+  const from = lines.findIndex((l, i) => i > 0 && FROM_HEADER.test(l));
+  if (end !== -1 && (from === -1 || end < from)) return trimBlank(lines.slice(end + 1));
+  if (from !== -1) return trimBlank(lines.slice(from));
+  // Rules text and message text cannot be separated without a delimiter or From: header.
+  return [UNCLOSED_RULES_NOTE];
 }
 
 const safeAgent = (name, roster) => {
@@ -122,18 +128,19 @@ const safeAgent = (name, roster) => {
   return roster ? (roster.has(name) ? name : null) : name;
 };
 
-/** Parse one `human-supervisor` inbox item. Returns null when the item is only rules text. */
+/** Parse one `human-supervisor` inbox item. Returns null when the item is only closed rules text. */
 export function parseInboxItem(item, roster = null) {
   const raw = String(item?.payload?.text ?? '').replace(/\r\n/g, '\n');
   const visible = raw.split('\n').filter(l => !ADMISSION_LINE.test(l.trim()));
-  const body = trimBlank(visible).join('\n');
   let lines = stripRules(visible);
   if (!lines.length) return null;
 
   let rawSender = null;
   let headerTopic = null;
+  let fromLine = null;
   const fromMatch = /^From:\s*(.+)$/.exec(lines[0]);
   if (fromMatch) {
+    fromLine = lines[0];
     const parts = fromMatch[1].split('|').map(s => s.trim());
     rawSender = parts[0] || null;
     for (const part of parts.slice(1)) {
@@ -144,6 +151,7 @@ export function parseInboxItem(item, roster = null) {
   }
   if (!lines.length && !rawSender) return null;
 
+  const body = trimBlank(fromLine ? [fromLine, ...lines] : lines).join('\n');
   const rest = lines.join('\n');
   const firstReal = (lines.find(l => l.trim()) || '').trim().slice(0, 120) || (rawSender ? `(empty message from ${rawSender})` : '');
   const isAlert = rawSender === 'fleet-api';
