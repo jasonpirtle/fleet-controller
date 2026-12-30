@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HUMAN, active, curve, layout, lines, moves, needs, parseInboxItem, stations } from '../public/controller-map.js';
+import { HUMAN, HUMAN_NAME, active, curve, jobOf, layout, lines, mainRole, moves, needs, parseInboxItem, stations } from '../public/controller-map.js';
 import { sample } from '../public/controller-sample.js';
 
 const now = Date.parse('2026-12-27T12:00:00Z');
@@ -212,4 +212,30 @@ test('a role counts as on only when enabled is true', () => {
   const unset = of([{ role: 'qa' }]);
   assert.deepEqual([unset.role, unset.on, unset.state], ['qa', false, 'benched']);
   assert.equal(of([{ role: 'be' }, { role: 'qa', enabled: true }]).role, 'qa');
+});
+
+test('HUMAN_NAME is Jay while HUMAN stays human-supervisor, and jobOf handles known and missing roles', () => {
+  assert.equal(HUMAN, 'human-supervisor');
+  assert.equal(HUMAN_NAME, 'Jay');
+  const L = layout([], { person: true });
+  assert.deepEqual(L.nodes.map(n => [n.id, n.name, n.job]), [['human-supervisor', 'Jay', null]]);
+
+  assert.equal(jobOf('sr'), 'senior engineer');
+  assert.equal(jobOf('pm'), 'product manager');
+  assert.equal(jobOf(''), null);
+  assert.equal(jobOf(null), null);
+
+  const list = stations({
+    agents: [
+      { agent: 'claude', roles: [{ role: 'sr', enabled: true }] },
+      { agent: 'pt-luna', roles: [] },
+      { agent: 'benched-pt', roles: [{ role: 'pt', enabled: false }] },
+    ],
+  }, now);
+  assert.deepEqual(list.map(s => [s.id, s.role, s.job, s.hasRole]), [
+    ['claude', 'sr', 'senior engineer', true],
+    ['pt-luna', null, null, false],
+    ['benched-pt', 'pt', 'product tester', true],
+  ]);
+  assert.equal(mainRole({ agent: 'pt-luna', roles: [] }), null);
 });

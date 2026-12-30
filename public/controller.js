@@ -1,7 +1,7 @@
 import { SOURCES, connectionText, h, load } from './controller-api.js';
 import * as A from './controller-actions.js';
 import { ask } from './controller-dialog.js';
-import { COLUMNS, HEALTH, HUMAN, SIZE, active, ago, compact, curve, layout, lines, moves, needs, stations } from './controller-map.js';
+import { COLUMNS, HEALTH, HUMAN, HUMAN_NAME, SIZE, active, ago, compact, curve, layout, lines, moves, needs, stations } from './controller-map.js';
 
 const $ = id => document.getElementById(id);
 const SAMPLE = new URLSearchParams(location.search).has('sample');
@@ -75,7 +75,21 @@ const pills = s => {
 };
 const bar = pct => `<div class="bar-track"><div class="bar-fill" data-width="${Math.min(pct * 0.88, 100)}" data-color="${pct >= 100 ? '#ef4444' : pct >= 80 ? '#f59e0b' : '#6366f1'}"></div><div class="bar-cap" title="The limit"></div></div>`;
 const face = (s, cls) => (picture(s.avatar) ? `<div class="${cls}" data-picture="${h(s.avatar)}"></div>` : `<div class="${cls}" data-color="${colorOf(s.role)}" aria-hidden="true">${h(initials(s.name))}</div>`);
-const nameOf = id => (id === HUMAN ? 'You' : id);
+const nameOf = id => (id === HUMAN ? HUMAN_NAME : id);
+const jobFor = id => (id === HUMAN ? null : agentNow(id)?.job ?? null);
+const labelOf = id => {
+  if (id === HUMAN) return HUMAN_NAME;
+  const job = jobFor(id);
+  return job ? `${id} (${job})` : id;
+};
+const partyHtml = id => {
+  const job = jobFor(id);
+  return `<span class="party"><span class="party-name">${h(nameOf(id))}</span>${job ? ` <span class="party-job">${h(job)}</span>` : ''}</span>`;
+};
+const partyInline = id => {
+  const job = jobFor(id);
+  return job ? `<span class="agent-name-inline">${h(nameOf(id))}</span> <span class="agent-job-inline">${h(job)}</span>` : h(nameOf(id));
+};
 const kindOf = m => (m.kind === 'ticket' ? 'ticket' : 'msg');
 const modelOf = s => s.model.split('/').pop();
 const chips = (name, options) => options.map(([id, label]) => `<button type="button" class="chip${filter[name] === id ? ' active' : ''}" id="${name}-${id}" data-filter="${name}" data-value="${id}" aria-pressed="${filter[name] === id}">${label}</button>`).join('');
@@ -86,15 +100,31 @@ function queue() {
   const listed = new Set(wait.filter(n => n.kind === 'Blocked').map(n => n.agent));
   const trouble = view.all.filter(s => condition(s) && !listed.has(s.id)).sort((a, b) => (condition(a).tone === 'crit' ? 0 : 1) - (condition(b).tone === 'crit' ? 0 : 1));
   return [
-    ...wait.map(n => ({
-      need: n.id,
-      agent: n.agent,
-      at: n.at || 0,
-      tone: n.kind === 'Undelivered' || n.kind === 'Alert' ? 'crit' : 'warn',
-      who: n.kind === 'Inbox' || n.kind === 'Alert' ? (n.sender || 'Inbox') : n.kind,
-      reason: n.kind === 'Inbox' || n.kind === 'Alert' ? n.text : `${n.agent ? `${n.agent}: ` : ''}${n.text}`,
+    ...wait.map(n => {
+      const isMail = n.kind === 'Inbox' || n.kind === 'Alert';
+      const subject = n.kind === 'Alert' ? n.aboutAgent : (isMail ? null : n.agent);
+      return {
+        need: n.id,
+        agent: n.agent,
+        at: n.at || 0,
+        tone: n.kind === 'Undelivered' || n.kind === 'Alert' ? 'crit' : 'warn',
+        who: isMail ? (n.sender || 'Inbox') : n.kind,
+        whoJob: isMail && n.sender ? jobFor(n.sender) : null,
+        subject,
+        subjectJob: subject ? jobFor(subject) : null,
+        reason: n.text,
+      };
+    }),
+    ...trouble.map(s => ({
+      agent: s.id,
+      at: 0,
+      tone: condition(s).tone,
+      who: s.name,
+      whoJob: s.job,
+      subject: null,
+      subjectJob: null,
+      reason: condition(s).text === 'Context full' ? `${used(s)}% context` : condition(s).text,
     })),
-    ...trouble.map(s => ({ agent: s.id, at: 0, tone: condition(s).tone, who: s.name, reason: condition(s).text === 'Context full' ? `${used(s)}% context` : condition(s).text })),
   ];
 }
 
@@ -106,21 +136,24 @@ function isoTime(at) {
 
 function drawTriage(now) {
   const list = queue();
+  const heading = `Needs ${HUMAN_NAME}`;
+  $('triage').setAttribute('aria-label', heading);
   document.title = list.length ? `(${list.length}) Fleet Controller` : 'Fleet Controller';
-  put($('triage'), `<h2 class="triage-label">Needs you <span class="count-pill">${list.length}</span></h2>${list.map(c => {
+  put($('triage'), `<h2 class="triage-label">${h(heading)} <span class="count-pill">${list.length}</span></h2>${list.map(c => {
     const iso = c.at ? isoTime(c.at) : null;
-    return `<button type="button" class="triage-chip ${c.tone}${!c.need && c.agent === selected ? ' selected' : ''}" data-focus="chip-${h(c.need || c.agent)}" ${c.need ? `data-need="${h(c.need)}"` : `data-agent="${h(c.agent)}"`} title="${h(c.reason)}"><span class="dot ${c.tone}"></span><span class="triage-who">${h(c.who)}</span>${iso ? `<time class="triage-time" datetime="${h(iso)}">${h(ago(c.at, now))}</time>` : ''}<span class="reason">${h(c.reason)}</span></button>`;
+    const tip = c.subject ? `${labelOf(c.subject)}: ${c.reason}` : c.reason;
+    return `<button type="button" class="triage-chip ${c.tone}${!c.need && c.agent === selected ? ' selected' : ''}" data-focus="chip-${h(c.need || c.agent)}" ${c.need ? `data-need="${h(c.need)}"` : `data-agent="${h(c.agent)}"`} title="${h(tip)}"><span class="dot ${c.tone}"></span><span class="triage-who">${h(c.who)}</span>${c.whoJob ? ` <span class="triage-job">${h(c.whoJob)}</span>` : ''}${c.subject ? `<span class="triage-subject"><span class="triage-agent">${h(c.subject)}</span>${c.subjectJob ? ` <span class="triage-job">${h(c.subjectJob)}</span>` : ''}</span>` : ''}${iso ? `<time class="triage-time" datetime="${h(iso)}">${h(ago(c.at, now))}</time>` : ''}<span class="reason">${h(c.reason)}</span></button>`;
   }).join('') || '<span class="triage-none">Nothing is waiting for you.</span>'}<span class="triage-hint">Step through agents with <kbd>J</kbd> <kbd>K</kbd></span>`);
 }
 
 function card(s, near, now) {
   const pct = used(s), last = view.list.find(m => m.to === s.id), out = view.list.find(m => m.from === s.id), c = condition(s);
-  return `<article class="card${s.id === selected ? ' selected' : ''}${near.has(s.id) || c || s.working ? '' : ' dim'}${c?.tone === 'crit' ? ' is-crit' : ''}${s.working ? ' is-working' : ''}${s.blocked ? ' is-blocked' : ''}" role="button" tabindex="0" data-agent="${h(s.id)}" data-focus="card-${h(s.id)}" aria-pressed="${s.id === selected}" aria-label="${h(`${s.name}, ${s.role}, ${spoken(s)}, ${pct}% of context used`)}">
-    <div class="card-top"><div class="card-id">${face(s, 'avatar')}<div><div class="card-name">${h(s.name)}</div><div class="card-role">${h(s.role)} · ${h(modelOf(s))}</div></div></div></div>
+  return `<article class="card${s.id === selected ? ' selected' : ''}${near.has(s.id) || c || s.working ? '' : ' dim'}${c?.tone === 'crit' ? ' is-crit' : ''}${s.working ? ' is-working' : ''}${s.blocked ? ' is-blocked' : ''}" role="button" tabindex="0" data-agent="${h(s.id)}" data-focus="card-${h(s.id)}" aria-pressed="${s.id === selected}" aria-label="${h([s.name, s.job, spoken(s), `${pct}% of context used`].filter(Boolean).join(', '))}">
+    <div class="card-top"><div class="card-id">${face(s, 'avatar')}<div><div class="card-name-row"><span class="card-name" title="${h(s.name)}">${h(s.name)}</span>${s.job ? ` <span class="agent-job" title="${h(s.job)}">${h(s.job)}</span>` : ''}</div><div class="card-role">${h(modelOf(s))}</div></div></div></div>
     <div class="card-badges">${pills(s)}<span class="age">${s.lastAt ? h(ago(s.lastAt, now)) : ''}</span>${s.ticket ? `<span class="pill neutral mono" title="${h(s.ticket)}">${h(s.ticket.slice(0, 16))}${s.ticket.length > 16 ? '…' : ''}</span>` : ''}</div>
     <p class="card-snippet">${h(last ? last.text : 'No hand-offs yet.')}</p>
     <div class="mini-ctx"><div class="mini-ctx-meta${pct >= 100 ? ' crit' : ''}"><span>Context</span><span>${pct}%${pct >= 100 ? ' · over limit' : ''}</span></div>${bar(pct)}</div>
-    <div class="card-links"><span>${last ? `← ${h(nameOf(last.from))}` : ''}</span><span>${out ? `→ ${h(nameOf(out.to))}` : ''}</span></div></article>`;
+    <div class="card-links"><span title="${last ? h(labelOf(last.from)) : ''}">${last ? `← ${partyInline(last.from)}` : ''}</span><span title="${out ? h(labelOf(out.to)) : ''}">${out ? `→ ${partyInline(out.to)}` : ''}</span></div></article>`;
 }
 
 function drawBoard(now) {
@@ -144,41 +177,47 @@ function drawTopology() {
     const a = places.get(l.from), b = places.get(l.to);
     if (!a || !b) return '';
     const c = curve(a, b, l.kind, { others: L.nodes.filter(n => n !== a && n !== b), height: L.height, taken }), kind = kindOf(l);
-    return { hot: touches(l), html: `<path class="t-edge ${kind}${kind === 'msg' ? ' dash' : ''}${touches(l) ? ' hot' : ' dim'}" data-key="${h(l.key)}" d="${c.d}" marker-end="url(#ar-${kind})"><title>${h(`${nameOf(l.from)} to ${nameOf(l.to)}: ${l.text}`)}</title></path>` };
+    return { hot: touches(l), html: `<path class="t-edge ${kind}${kind === 'msg' ? ' dash' : ''}${touches(l) ? ' hot' : ' dim'}" data-key="${h(l.key)}" d="${c.d}" marker-end="url(#ar-${kind})"><title>${h(`${labelOf(l.from)} to ${labelOf(l.to)}: ${l.text}`)}</title></path>` };
   }).filter(Boolean).sort((a, b) => a.hot - b.hot);
   put($('topo'), `<svg viewBox="0 0 ${L.width} ${L.height}" role="group" aria-label="Agents and the work moving between them"><defs>${[['ticket', '#38bdf8'], ['msg', '#a78bfa']].map(([k, c]) => `<marker id="ar-${k}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1.3 8.8 5 0 8.7z" fill="${c}"/></marker>`).join('')}</defs>
     ${L.columns.map(c => `<text class="t-col" x="${c.x}" y="26">${c.name}</text>`).join('')}<g id="edges">${edges.map(e => e.html).join('')}</g>
     ${L.nodes.map(n => {
       const x = n.x - SIZE.w / 2, y = n.y - SIZE.h / 2, you = n.state === 'you', c = you ? null : condition(n);
       const cls = `t-node${near.has(n.id) || c || n.working ? '' : ' dim'}${n.id === selected ? ' selected' : ''}${c?.tone === 'crit' ? ' crit' : ''}${n.working ? ' working' : ''}${n.blocked ? ' blocked' : ''}`;
-      const name = n.name.length > 16 ? `${n.name.slice(0, 15)}…` : n.name;
+      const name = n.name.length > 18 ? `${n.name.slice(0, 17)}…` : n.name;
+      const job = !you && n.job ? (n.job.length > 22 ? `${n.job.slice(0, 21)}…` : n.job) : null;
       const box = (kind, gap) => `<rect class="${kind}" x="${x - gap}" y="${y - gap}" width="${SIZE.w + gap * 2}" height="${SIZE.h + gap * 2}" rx="${11 + gap}"/>`;
       // Working with something wrong takes two lines: both words and the percentage do not fit on one.
       const says = you ? ['Requests, answers'] : [...(n.working && c ? ['Working'] : []), `${c?.text || running(n)} · ${used(n)}%`];
-      const top = says.length > 1 ? n.y - 11 : n.y - 4;
-      return `<g class="${cls}" ${you ? '' : `role="button" tabindex="0" data-agent="${h(n.id)}" data-focus="node-${h(n.id)}"`} aria-label="${h(you ? 'You' : `${n.name}, ${n.role}, ${spoken(n)}`)}">${box('t-box', 0)}${n.id === selected ? box('t-ring', 4.5) : ''}${you ? '' : box('t-focus', 9)}
+      const top = job ? (says.length > 1 ? n.y - 18 : n.y - 14) : (says.length > 1 ? n.y - 13 : n.y - 6);
+      const jobY = says.length > 1 ? n.y - 2 : n.y + 3;
+      const subY = i => (job ? (says.length > 1 ? n.y + 14 + i * 14 : n.y + 21) : (says.length > 1 ? n.y + 5 + i * 15 : n.y + 15));
+      return `<g class="${cls}" ${you ? '' : `role="button" tabindex="0" data-agent="${h(n.id)}" data-focus="node-${h(n.id)}"`} aria-label="${h(you ? n.name : [n.name, n.job, spoken(n)].filter(Boolean).join(', '))}"><title>${h(you ? n.name : `${labelOf(n.id)} — ${spoken(n)}, ${used(n)}%`)}</title>${box('t-box', 0)}${n.id === selected ? box('t-ring', 4.5) : ''}${you ? '' : box('t-focus', 9)}
         ${n.blocked ? `<rect class="t-bar" x="${x + 3}" y="${y + 9}" width="4.5" height="${SIZE.h - 18}" rx="2"/><g transform="translate(${x + 10} ${top - 12})">${STOP_SIGN}</g>`
           : `<circle cx="${x + 16}" cy="${top - 5}" r="4" fill="${you ? '#eef1f6' : c ? (c.tone === 'crit' ? '#ef4444' : '#f59e0b') : n.working ? '#38bdf8' : '#22c55e'}"/>`}
-        <text class="t-name" x="${x + 27}" y="${top}">${h(name)}</text>${says.map((t, i) => `<text class="t-sub" x="${x + 14}" y="${says.length > 1 ? n.y + 6 + i * 15 : n.y + 16}">${h(t)}</text>`).join('')}</g>`;
+        <text class="t-name" x="${x + 27}" y="${top}">${h(name)}</text>${job ? `<text class="t-job" x="${x + 14}" y="${jobY}">${h(job)}</text>` : ''}${says.map((t, i) => `<text class="t-sub" x="${x + 14}" y="${subY(i)}">${h(t)}</text>`).join('')}</g>`;
     }).join('')}</svg>`);
 }
 
 const clock = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 function drawActivity(now) {
   const rows = [
-    ...view.list.map(m => ({ at: m.at, kind: kindOf(m), route: `${nameOf(m.from)} → ${nameOf(m.to)}`, text: m.text, agent: m.to === HUMAN ? m.from : m.to })),
-    ...view.all.filter(condition).map(s => ({ at: s.lastAt || now, kind: 'alert', route: s.name, text: condition(s).text === 'Context full' ? `Context is ${used(s)}% of its limit. Clear it before its next task.` : HEALTH[s.state], agent: s.id })),
-    ...did.map(d => ({ at: d.at, kind: 'you', route: 'You', text: `${d.what}: ${d.result}`, agent: d.agent, bad: !d.ok })),
+    ...view.list.map(m => ({ at: m.at, kind: kindOf(m), from: m.from, to: m.to, routeText: `${labelOf(m.from)} → ${labelOf(m.to)}`, text: m.text, agent: m.to === HUMAN ? m.from : m.to })),
+    ...view.all.filter(condition).map(s => ({ at: s.lastAt || now, kind: 'alert', subject: s.id, routeText: labelOf(s.id), text: condition(s).text === 'Context full' ? `Context is ${used(s)}% of its limit. Clear it before its next task.` : HEALTH[s.state], agent: s.id })),
+    ...did.map(d => ({ at: d.at, kind: 'you', isHuman: true, routeText: HUMAN_NAME, text: `${d.what}: ${d.result}`, agent: d.agent, bad: !d.ok })),
   ].filter(r => filter.act === 'all' || r.kind === filter.act).sort((a, b) => b.at - a.at).slice(0, 200);
-  put($('act-chips'), chips('act', [['all', 'All'], ['ticket', 'Tickets'], ['msg', 'Messages'], ['alert', 'Alerts'], ['you', 'You did']]));
+  put($('act-chips'), chips('act', [['all', 'All'], ['ticket', 'Tickets'], ['msg', 'Messages'], ['alert', 'Alerts'], ['you', `${h(HUMAN_NAME)} did`]]));
   $('act-count').textContent = `${rows.length} ${rows.length === 1 ? 'event' : 'events'}`;
-  const word = { ticket: ['info', 'ticket'], msg: ['neutral', 'message'], alert: ['crit', 'alert'], you: ['ok', 'you'] };
+  const word = { ticket: ['info', 'ticket'], msg: ['neutral', 'message'], alert: ['crit', 'alert'], you: ['ok', h(HUMAN_NAME)] };
   put($('activity'), rows.map((r, i) => {
     const iso = isoTime(r.at);
     const time = iso
       ? `<time class="act-time" datetime="${h(iso)}" title="${h(ago(r.at, now))}">${now - r.at > 86400_000 ? h(ago(r.at, now)) : clock(r.at)}</time>`
       : '<span class="act-time"></span>';
-    return `<div class="act-row" role="button" tabindex="0" data-agent="${h(r.agent || '')}" data-focus="row-${i}">${time}<span><span class="pill ${r.bad ? 'crit' : word[r.kind][0]}">${word[r.kind][1]}</span></span><span class="act-route">${h(r.route)}</span><span class="act-msg" title="${h(r.text)}">${h(r.text)}</span></div>`;
+    const route = r.isHuman
+      ? `<span class="party"><span class="party-name">${h(HUMAN_NAME)}</span></span>`
+      : r.subject ? partyHtml(r.subject) : `${partyHtml(r.from)} <span class="route-arrow" aria-hidden="true">→</span> ${partyHtml(r.to)}`;
+    return `<div class="act-row" role="button" tabindex="0" data-agent="${h(r.agent || '')}" data-focus="row-${i}">${time}<span><span class="pill ${r.bad ? 'crit' : word[r.kind][0]}">${word[r.kind][1]}</span></span><span class="act-route" title="${h(r.routeText)}">${route}</span><span class="act-msg" title="${h(r.text)}">${h(r.text)}</span></div>`;
   }).join('') || '<p class="act-row">Nothing yet.</p>');
 }
 
@@ -186,13 +225,13 @@ function drawInspector(now) {
   const s = agentNow(selected);
   if (!s) { put($('insp-head'), '<h2 class="insp-name">No agent selected</h2><p class="insp-sub">Pick one to control it.</p>'); put($('insp-feed'), ''); put($('dock'), ''); return; }
   const pct = used(s), full = pct >= 100, said = answers.get(s.id), list = view.list.filter(m => m.from === s.id || m.to === s.id).slice(0, 8);
-  put($('insp-head'), `<div class="insp-title-row"><div class="insp-identity">${face(s, 'insp-avatar')}<div><h2 class="insp-name">${h(s.name)}</h2><div class="insp-sub">${h(s.role)} · ${h(modelOf(s))} · ${h(ago(s.lastAt, now))}</div></div></div></div>
+  put($('insp-head'), `<div class="insp-title-row"><div class="insp-identity">${face(s, 'insp-avatar')}<div><div class="insp-title-line"><h2 class="insp-name">${h(s.name)}</h2>${s.job ? ` <span class="agent-job">${h(s.job)}</span>` : ''}</div><div class="insp-sub">${h(modelOf(s))} · ${h(ago(s.lastAt, now))}</div></div></div></div>
     <div class="card-badges">${pills(s)}<span class="pill neutral">${COLUMNS.find(c => c.id === s.column).name}</span></div>
     <div class="kpi-grid"><div class="kpi"><span class="kpi-label">Context used</span><span class="kpi-val${full ? ' crit' : pct >= 80 ? ' warn' : ''}">${pct}%</span>${bar(pct)}<span class="kpi-foot">${full ? `<strong>${pct - 100}% over the limit</strong>` : `of ${compact(s.limit)} tokens`}</span></div>
       <div class="kpi"><span class="kpi-label">New tokens today</span><span class="kpi-val">${s.today === null ? '–' : compact(s.today)}</span><span class="kpi-foot">${s.today === null ? 'not known' : 'from Token Ledger'}</span></div></div>`);
   put($('insp-feed'), `<div class="section-kicker"><span>Recent work</span><button type="button" class="link" id="do-read" data-do="read">Read its conversation</button></div>
-    ${said ? `<div class="ev-item reply"><div class="ev-top"><span>${said.waiting ? 'You asked' : 'Latest reply'}</span><span>${clock(said.at)}</span></div><div class="ev-text" id="answer">${h(said.text)}</div></div>` : ''}
-    ${list.map(m => `<div class="ev-item"><div class="ev-top"><span>${m.from === s.id ? `→ ${h(nameOf(m.to))}` : `← ${h(nameOf(m.from))}`}</span><span>${h(ago(m.at, now))}</span></div><div class="ev-text">${h(m.text)}</div></div>`).join('') || '<p class="sub-note">No hand-offs yet.</p>'}`);
+    ${said ? `<div class="ev-item reply"><div class="ev-top"><span>${said.waiting ? `${h(HUMAN_NAME)} asked` : 'Latest reply'}</span><span>${clock(said.at)}</span></div><div class="ev-text" id="answer">${h(said.text)}</div></div>` : ''}
+    ${list.map(m => `<div class="ev-item"><div class="ev-top"><span>${m.from === s.id ? `→ ${partyInline(m.to)}` : `← ${partyInline(m.from)}`}</span><span>${h(ago(m.at, now))}</span></div><div class="ev-text">${h(m.text)}</div></div>`).join('') || '<p class="sub-note">No hand-offs yet.</p>'}`);
   put($('dock'), ['Quick ask', 'Interact', 'Lifecycle'].map(group => `<div class="action-group"><div class="section-kicker"><span>${group}</span></div><div class="action-grid${group === 'Quick ask' ? ' quad' : ''}">${ACTIONS.filter(a => a.group === group).map(a => `<button type="button" class="act-btn ${a.cls || ''}${a.id === 'clear' && full ? ' recommended' : ''}" id="do-${a.id}" data-do="${a.id}" aria-keyshortcuts="${a.k}" ${lights.has(`${s.id}:${a.id}`) ? `data-state="${lights.get(`${s.id}:${a.id}`)}"` : ''}><span>${a.id === 'bench' && !s.on ? 'Unbench' : a.label}</span><kbd>${a.k}</kbd></button>`).join('')}</div></div>`).join(''));
 }
 
@@ -229,14 +268,18 @@ function pulse(m) {
   }
 }
 
+let refreshSeq = 0;
 async function refresh() {
+  const seq = ++refreshSeq;
   if (SAMPLE) {
     const { sample } = await import('./controller-sample.js');
+    if (seq !== refreshSeq) return;
     if (!data.agents) data = sample();
     $('connection').textContent = 'Sample data, nothing is sent';
   } else {
     const health = await load('/api/health'), c = connectionText(health);
     const got = await Promise.all(Object.entries(SOURCES).map(async ([n, path]) => [n, await load(path)]));
+    if (seq !== refreshSeq) return;
     errors = got.filter(([, r]) => r.error).map(([n]) => n);
     // A failed read keeps the last good rows, so a blip does not empty the board.
     for (const [n, r] of got) if (r.data) {
@@ -297,7 +340,7 @@ async function talk(what, s, id, requests) {
   if (launch) reply(s.id, launch);
 }
 
-const others = s => view.all.filter(o => o.id !== s.id && o.on && o.state !== 'down').map(o => ({ value: o.id, label: `${o.name} (${o.role}, ${HEALTH[o.state].toLowerCase()})` }));
+const others = s => view.all.filter(o => o.id !== s.id && o.on && o.state !== 'down').map(o => ({ value: o.id, label: `${labelOf(o.id)} (${HEALTH[o.state].toLowerCase()})` }));
 const DO = {
   async start(s) { await talk(`Start ${s.name}`, s, 'start', [A.ensure(s.id), A.message(s.id, A.RESUME)]); },
   async stop(s) {
@@ -357,7 +400,7 @@ const DO = {
   },
   async bench(s) {
     if (!s.hasRole) return say(`${s.name} has no role to bench.`);
-    const a = await ask({ title: `${s.on ? 'Bench' : 'Unbench'} ${s.name}?`, text: s.on ? `It stops being picked for ${s.role} work until you bring it back. A turn already running is not stopped.` : `It can be picked for ${s.role} work again.`, actions: [{ id: 'go', label: s.on ? 'Bench it' : 'Bring it back', tone: s.on ? 'stop' : 'go' }] });
+    const a = await ask({ title: `${s.on ? 'Bench' : 'Unbench'} ${s.name}?`, text: s.on ? `It stops being picked for ${s.job || s.role} work until you bring it back. A turn already running is not stopped.` : `It can be picked for ${s.job || s.role} work again.`, actions: [{ id: 'go', label: s.on ? 'Bench it' : 'Bring it back', tone: s.on ? 'stop' : 'go' }] });
     if (!a) return;
     const roles = SAMPLE ? { ok: true, body: { version: '' } } : await A.send({ method: 'GET', path: '/api/roles' });
     if (!roles.ok) return say(`Could not read the roles: ${roles.error}`);
@@ -391,7 +434,7 @@ async function handle(id) {
   } else if (n.kind === 'Blocked') {
     const a = await ask({ title: 'Unblock this ticket', text: n.text, fields: [
       { id: 'note', label: 'Note for whoever continues', rows: 4 },
-      { id: 'agent', label: 'Continue with', type: 'select', options: [{ value: '', label: 'The same seat' }, ...view.all.filter(o => o.on && o.state !== 'down').map(o => ({ value: o.id, label: `${o.name} (${o.role})` }))] }],
+      { id: 'agent', label: 'Continue with', type: 'select', options: [{ value: '', label: 'The same seat' }, ...view.all.filter(o => o.on && o.state !== 'down').map(o => ({ value: o.id, label: labelOf(o.id) }))] }],
       actions: [{ id: 'go', label: 'Continue', tone: 'go' }, { id: 'close', label: 'Accept as done (skips testing)' }, { id: 'cancel', label: 'Cancel the ticket', tone: 'stop' }] });
     if (!a) return;
     const { note, agent } = a.values;
@@ -401,10 +444,10 @@ async function handle(id) {
   } else if (n.kind === 'Inbox' || n.kind === 'Alert') {
     const canAnswer = n.kind === 'Inbox' && !!n.agent;
     const canDone = Boolean(n.sessionId);
-    const title = n.kind === 'Alert' ? 'Alert from fleet-api' : (n.sender ? `Message from ${n.sender}` : 'Inbox message');
+    const title = n.kind === 'Alert' ? 'Alert from fleet-api' : (n.sender ? `Message from ${labelOf(n.sender)}` : 'Inbox message');
     const actions = [
       ...(canAnswer ? [{ id: 'answer', label: 'Answer', tone: 'go' }] : []),
-      ...(n.aboutAgent ? [{ id: 'select', label: `Select ${n.aboutAgent}` }] : []),
+      ...(n.aboutAgent ? [{ id: 'select', label: `Select ${labelOf(n.aboutAgent)}` }] : []),
       ...(canDone ? [{ id: 'done', label: 'Done', tone: canAnswer ? undefined : 'go', free: true }] : []),
     ];
     const a = await ask({
@@ -434,7 +477,7 @@ async function handle(id) {
     }
   } else {
     const lost = n.kind === 'Undelivered';
-    const a = await ask({ title: lost ? `Follow up with ${n.agent}` : `Answer ${n.agent}`, text: lost ? `This never arrived: ${n.text}. fleet-api kept only its subject, so write what it needs to know.` : n.text,
+    const a = await ask({ title: lost ? `Follow up with ${labelOf(n.agent)}` : `Answer ${labelOf(n.agent)}`, text: lost ? `This never arrived: ${n.text}. fleet-api kept only its subject, so write what it needs to know.` : n.text,
       fields: [{ id: 'text', label: 'Message', required: true, rows: 5, value: `About "${n.text}": ` }], actions: [{ id: 'send', label: 'Send', tone: 'go' }, { id: 'hide', label: 'Hide from this list', free: true }] });
     if (!a) return;
     if (a.action === 'send') {
@@ -469,13 +512,13 @@ let found = [], at = 0;
 function search() {
   const q = $('palette-input').value.trim().toLowerCase(), s = agentNow(selected);
   found = [
-    ...view.all.map(a => ({ label: a.name, hint: condition(a)?.text || a.role, run: () => pick(a.id) })),
+    ...view.all.map(a => ({ label: a.name, hint: [a.job, condition(a)?.text].filter(Boolean).join(' · '), run: () => pick(a.id) })),
     ...(s ? ACTIONS.map(a => ({ label: `${a.id === 'bench' && !s.on ? 'Unbench' : a.label} ${s.name}`, hint: a.k, run: () => act(a.id) })) : []),
     { label: 'New ticket', hint: 'T', run: newTicket },
     ...VIEWS.map((v, i) => ({ label: `Go to ${v}`, hint: String(i + 1), run: () => show(v) })),
   ].filter(e => !q || `${e.label} ${e.hint}`.toLowerCase().includes(q)).slice(0, 40);
   at = Math.max(0, Math.min(at, found.length - 1));
-  $('palette-list').innerHTML = found.map((e, i) => `<button type="button" class="pal-row" tabindex="-1" data-row="${i}" aria-selected="${i === at}"><span>${h(e.label)}</span><kbd>${h(e.hint)}</kbd></button>`).join('') || '<p class="lane-empty">No match.</p>';
+  $('palette-list').innerHTML = found.map((e, i) => `<button type="button" class="pal-row" tabindex="-1" data-row="${i}" aria-selected="${i === at}"><span>${h(e.label)}</span>${e.hint ? `<kbd>${h(e.hint)}</kbd>` : ''}</button>`).join('') || '<p class="lane-empty">No match.</p>';
   $('palette-list').querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
 }
 function openPalette() { $('palette-input').value = ''; at = 0; $('palette').showModal(); search(); }

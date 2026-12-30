@@ -77,12 +77,12 @@ test('sending into the turn is offered only on the opencode lane', () => {
   assert.deepEqual(has(dialogs.at(-1).innerHTML, 'Message agy', 'Send after this turn', 'Send into this turn'), [true, true, false]);
 });
 
-test('Needs you lists inbox items with sender, time, first real line, no double count, and handles Answer, Alert, and Done in sample mode', async () => {
+test('Needs Jay lists inbox items with sender, job, time, first real line, no double count, and handles Answer, Alert, and Done in sample mode', async () => {
   const triage = get('triage').innerHTML;
   assert.equal(fakes.document.title, '(10) Fleet Controller');
-  assert.ok(triage.includes('Needs you <span class="count-pill">10</span>'));
-  assert.ok(triage.includes('anvil') && triage.includes('min ago') && triage.includes('Ready to push the branch'));
-  assert.ok(triage.includes('opencode') && triage.includes('All unit tests pass on the branch'));
+  assert.ok(triage.includes('Needs Jay <span class="count-pill">10</span>'));
+  assert.ok(triage.includes('anvil') && triage.includes('backend engineer') && triage.includes('min ago') && triage.includes('Ready to push the branch'));
+  assert.ok(triage.includes('opencode') && triage.includes('product tester') && triage.includes('All unit tests pass on the branch'));
   assert.ok(!triage.includes('Fleet rules (FLEET.md'));
   assert.ok(!triage.includes('fleet-admission'));
   // Tracked message m4 appears once (as po-agent inbox item), not twice as Question.
@@ -113,6 +113,25 @@ test('Needs you lists inbox items with sender, time, first real line, no double 
   await new Promise(r => setTimeout(r, 0));
   assert.equal(fakes.document.title, '(9) Fleet Controller');
   assert.ok(!get('triage').innerHTML.includes('msg_sample_1'));
+
+  // Sample Board, Topology, and Activity show Jay instead of You, and each agent's job beside its name.
+  press('1');
+  const board = get('board').innerHTML;
+  assert.ok(board.includes('product manager') && board.includes('backend engineer') && board.includes('← Jay'));
+  assert.ok(!board.includes('>You<') && !board.includes('← You'));
+
+  press('2');
+  const topo = get('topo').innerHTML;
+  assert.ok(topo.includes('>Jay<') && topo.includes('aria-label="Jay"'));
+  assert.ok(topo.includes('>product manager<') && topo.includes('>backend engineer<'));
+  assert.ok(!topo.includes('>You<') && !topo.includes('aria-label="You"'));
+
+  press('3');
+  const act = get('activity').innerHTML;
+  assert.ok(act.includes('>Jay<') && get('act-chips').innerHTML.includes('Jay did'));
+  assert.ok(act.includes('product manager') && act.includes('product tester'));
+  assert.ok(!act.includes('>You<') && !get('act-chips').innerHTML.includes('You did'));
+  press('1');
 
   // Hostile text in an opened inbox item is escaped as literal characters.
   const p = ask({

@@ -136,7 +136,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.equal(intervals.length, 1);
   assert.equal(fakes.document.title, '(3) Fleet Controller');
   assert.equal(get('connection').textContent, 'Connected');
-  assert.ok(get('triage').innerHTML.includes('Needs you <span class="count-pill">3</span>'));
+  assert.ok(get('triage').innerHTML.includes('Needs Jay <span class="count-pill">3</span>'));
   assert.ok(get('triage').innerHTML.includes('Ready to merge?'));
   assert.ok(!get('triage').innerHTML.includes('Fleet rules (FLEET.md'));
   assert.ok(!get('triage').innerHTML.includes('fleet-admission'));
@@ -157,7 +157,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.ok(!dlg1.innerHTML.includes('<img src=x'));
   assert.ok(dlg1.innerHTML.includes('value="answer"') && dlg1.innerHTML.includes('value="done"'));
   dlg1.submit('answer', { text: 'Yes, merge it.' });
-  await waitFor(() => writes.length >= 1);
+  await waitFor(() => writes.length >= 1 && get('said').textContent.includes('Answer anvil: done'));
   assert.deepEqual(writes[0], ['POST', '/agents/anvil/inbox', { text: 'Yes, merge it.', from: 'human-supervisor', track: true }]);
 
   // Mark inbox item Done via dynamic session_id.

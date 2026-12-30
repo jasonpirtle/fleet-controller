@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { needs } from './public/controller-map.js';
+import { HUMAN_NAME, needs } from './public/controller-map.js';
 
 export const TOAST_APP_ID = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';
 
@@ -81,7 +81,7 @@ function formatBatch(items) {
   const names = [...new Set(items.map(it => it.sender || it.agent || it.kind))].slice(0, 3).map(n => singleLine(n, 24));
   const extra = items.length > names.length ? ', …' : '';
   return {
-    title: `Fleet: ${items.length} new items need you`,
+    title: `Fleet: ${items.length} new items need ${HUMAN_NAME}`,
     body: `${items.length} new items (${names.join(', ')}${extra})`,
   };
 }
@@ -165,7 +165,7 @@ export function createNotifier({
       if (items.length > 0) {
         message = {
           title: 'Fleet Controller',
-          body: items.length === 1 ? '1 item needs you.' : `${items.length} items need you.`,
+          body: items.length === 1 ? `1 item needs ${HUMAN_NAME}.` : `${items.length} items need ${HUMAN_NAME}.`,
         };
       }
     } else {

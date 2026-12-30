@@ -3,6 +3,68 @@ const STUCK_MS = 10 * 60_000;
 const DAY_MS = 24 * 3600_000;
 const LINE_MS = 6 * 3600_000;
 export const HUMAN = 'human-supervisor';
+export const HUMAN_NAME = 'Jay';
+export const ROLE_JOBS = {
+  pm: 'product manager',
+  po: 'product owner',
+  pt: 'product tester',
+  pe: 'product engineer',
+  be: 'backend engineer',
+  fe: 'frontend engineer',
+  sr: 'senior engineer',
+  de: 'data engineer',
+  devops: 'devops engineer',
+  qa: 'QA tester',
+  chief: 'chief architect',
+  architect: 'architect',
+  ops: 'runtime operator',
+  triage: 'triage operator',
+  router: 'message router',
+  refactor: 'refactor engineer',
+  sentinel: 'system warden',
+  stack: 'stack economist',
+  comms: 'comms specialist',
+  cp: 'co-pilot',
+  pd: 'product devops',
+  github: 'GitHub specialist',
+  sup: 'human supervisor',
+  top1: 'top reviewer',
+  top2: 'top reviewer',
+  solver: 'autonomous solver',
+  analysis: 'research analyst',
+  adapter: 'adapter engineer',
+  synth: 'synthesizer',
+  pair: 'pair programmer',
+  fastfix: 'fast-fix coder',
+  kb: 'librarian',
+  ux: 'UX specialist',
+  ctx: 'context keeper',
+  accessibility: 'accessibility reviewer',
+  automation: 'automation engineer',
+  'code-reviewer': 'code reviewer',
+  'content-writer': 'content writer',
+  'data-analyst': 'data analyst',
+  'data-engineer': 'data engineer',
+  database: 'database engineer',
+  debugger: 'debugger',
+  designer: 'designer',
+  fullstack: 'full-stack developer',
+  integrations: 'integrations engineer',
+  'ml-engineer': 'ML engineer',
+  mobile: 'mobile developer',
+  performance: 'performance engineer',
+  refactorer: 'refactoring engineer',
+  'release-manager': 'release manager',
+  researcher: 'researcher',
+  'security-reviewer': 'security reviewer',
+  'tech-writer': 'technical writer',
+};
+export function jobOf(role) {
+  if (typeof role !== 'string') return null;
+  const clean = role.trim();
+  if (!clean) return null;
+  return ROLE_JOBS[clean] || ROLE_JOBS[clean.toLowerCase()] || clean;
+}
 const RULES_START = 'Fleet rules (FLEET.md, supplied for you -- do not go looking for the file):';
 const FROM_HEADER = /^From:\s*([A-Za-z0-9][\w.-]{0,63})(?:\s*\||\s*$)/;
 const UNCLOSED_RULES_NOTE = 'Message not shown (unclosed rules header).';
@@ -37,9 +99,10 @@ const isOn = r => r.enabled === true;
 
 /** The role that places an agent: its first enabled role with a column of its own, else its first role. Fully benched, it keeps its place. */
 export function mainRole(agent) {
-  const all = agent.roles || [], enabled = all.filter(isOn);
-  const on = (enabled.length ? enabled : all).map(r => r.role);
-  return on.find(r => columnOf(r) !== 'support') || on[0] || agent.agent;
+  const all = (agent?.roles || []).filter(r => typeof r?.role === 'string' && r.role.trim());
+  const enabled = all.filter(isOn);
+  const on = (enabled.length ? enabled : all).map(r => r.role.trim());
+  return on.find(r => columnOf(r) !== 'support') || on[0] || null;
 }
 
 export const HEALTH = {
@@ -56,8 +119,9 @@ export function stations({ agents = [], context = [], usage = [], drivers = [], 
     const rows = context.filter(c => c.agent === a.agent);
     const row = rows.find(c => !c.idle) || rows.sort((x, y) => ms(y.last_at) - ms(x.last_at))[0] || null;
     const role = mainRole(a);
+    const job = jobOf(role);
     const lastAt = row?.last_at ? ms(row.last_at) : 0;
-    const benched = (a.roles || []).length > 0 && !a.roles.some(isOn);
+    const benched = Boolean(role) && !(a.roles || []).some(isOn);
     const state = a.lane_up === false ? 'down'
       : failed.has(a.agent) ? 'failed'
       : blockedOn.has(a.agent) ? 'blocked'
@@ -66,7 +130,7 @@ export function stations({ agents = [], context = [], usage = [], drivers = [], 
     // `state` is the worst thing true of an agent. An agent can be on a turn and blocked at once, so those are also kept apart.
     const working = !['down', 'failed'].includes(state) && !!row && !row.idle, blocked = state === 'blocked';
     return {
-      id: a.agent, name: a.agent, role, on: !benched, hasRole: (a.roles || []).length > 0, column: columnOf(role), state, working, blocked,
+      id: a.agent, name: a.agent, role, job, on: !benched, hasRole: Boolean(role), column: columnOf(role), state, working, blocked,
       model: a.model || 'unknown model', lane: row?.lane || a.lane || '', avatar: a.avatar || null,
       session: row?.session_id || null, tokens: row?.tokens ?? 0, limit: row?.limit || 150_000,
       today: today.get(a.agent) ?? null, lastAt, ticket: blockedOn.get(a.agent)?.id || row?.last_ticket || null,
@@ -206,11 +270,11 @@ export function active(list, links, now) {
   return list.filter(s => seen.has(s.id) || s.state === 'working' || isTrouble(s.state) || (s.lastAt && now - s.lastAt < DAY_MS));
 }
 
-export const SIZE = { width: 1000, w: 152, h: 58, top: 40, row: 92 };
+export const SIZE = { width: 1060, w: 174, h: 72, top: 40, row: 102 };
 /** Fixed places for a set of stations. The person sits above Plan, where requests start. */
 export function layout(list, { person = true, minHeight = 0 } = {}) {
   const cols = COLUMNS.map(c => ({ ...c, items: list.filter(s => s.column === c.id) }));
-  if (person) cols[0].items = [{ id: HUMAN, name: 'You', role: 'you', column: 'plan', state: 'you' }, ...cols[0].items];
+  if (person) cols[0].items = [{ id: HUMAN, name: HUMAN_NAME, role: null, job: null, column: 'plan', state: 'you' }, ...cols[0].items];
   const used = cols.filter(c => c.items.length);
   const most = Math.max(3, ...used.map(c => c.items.length));
   const height = Math.max(SIZE.top + most * SIZE.row, Math.round(minHeight));
