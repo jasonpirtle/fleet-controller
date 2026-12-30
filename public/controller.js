@@ -98,10 +98,19 @@ function queue() {
   ];
 }
 
+function isoTime(at) {
+  if (at === null || at === undefined || at === '' || typeof at === 'boolean') return null;
+  const d = new Date(at);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
 function drawTriage(now) {
   const list = queue();
   document.title = list.length ? `(${list.length}) Fleet Controller` : 'Fleet Controller';
-  put($('triage'), `<h2 class="triage-label">Needs you <span class="count-pill">${list.length}</span></h2>${list.map(c => `<button type="button" class="triage-chip ${c.tone}${!c.need && c.agent === selected ? ' selected' : ''}" data-focus="chip-${h(c.need || c.agent)}" ${c.need ? `data-need="${h(c.need)}"` : `data-agent="${h(c.agent)}"`} title="${h(c.reason)}"><span class="dot ${c.tone}"></span><span class="triage-who">${h(c.who)}</span>${c.at ? `<time class="triage-time" datetime="${new Date(c.at).toISOString()}">${h(ago(c.at, now))}</time>` : ''}<span class="reason">${h(c.reason)}</span></button>`).join('') || '<span class="triage-none">Nothing is waiting for you.</span>'}<span class="triage-hint">Step through agents with <kbd>J</kbd> <kbd>K</kbd></span>`);
+  put($('triage'), `<h2 class="triage-label">Needs you <span class="count-pill">${list.length}</span></h2>${list.map(c => {
+    const iso = c.at ? isoTime(c.at) : null;
+    return `<button type="button" class="triage-chip ${c.tone}${!c.need && c.agent === selected ? ' selected' : ''}" data-focus="chip-${h(c.need || c.agent)}" ${c.need ? `data-need="${h(c.need)}"` : `data-agent="${h(c.agent)}"`} title="${h(c.reason)}"><span class="dot ${c.tone}"></span><span class="triage-who">${h(c.who)}</span>${iso ? `<time class="triage-time" datetime="${h(iso)}">${h(ago(c.at, now))}</time>` : ''}<span class="reason">${h(c.reason)}</span></button>`;
+  }).join('') || '<span class="triage-none">Nothing is waiting for you.</span>'}<span class="triage-hint">Step through agents with <kbd>J</kbd> <kbd>K</kbd></span>`);
 }
 
 function card(s, near, now) {
@@ -164,7 +173,13 @@ function drawActivity(now) {
   put($('act-chips'), chips('act', [['all', 'All'], ['ticket', 'Tickets'], ['msg', 'Messages'], ['alert', 'Alerts'], ['you', 'You did']]));
   $('act-count').textContent = `${rows.length} ${rows.length === 1 ? 'event' : 'events'}`;
   const word = { ticket: ['info', 'ticket'], msg: ['neutral', 'message'], alert: ['crit', 'alert'], you: ['ok', 'you'] };
-  put($('activity'), rows.map((r, i) => `<div class="act-row" role="button" tabindex="0" data-agent="${h(r.agent || '')}" data-focus="row-${i}"><time class="act-time" datetime="${new Date(r.at).toISOString()}" title="${h(ago(r.at, now))}">${now - r.at > 86400_000 ? h(ago(r.at, now)) : clock(r.at)}</time><span><span class="pill ${r.bad ? 'crit' : word[r.kind][0]}">${word[r.kind][1]}</span></span><span class="act-route">${h(r.route)}</span><span class="act-msg" title="${h(r.text)}">${h(r.text)}</span></div>`).join('') || '<p class="act-row">Nothing yet.</p>');
+  put($('activity'), rows.map((r, i) => {
+    const iso = isoTime(r.at);
+    const time = iso
+      ? `<time class="act-time" datetime="${h(iso)}" title="${h(ago(r.at, now))}">${now - r.at > 86400_000 ? h(ago(r.at, now)) : clock(r.at)}</time>`
+      : '<span class="act-time"></span>';
+    return `<div class="act-row" role="button" tabindex="0" data-agent="${h(r.agent || '')}" data-focus="row-${i}">${time}<span><span class="pill ${r.bad ? 'crit' : word[r.kind][0]}">${word[r.kind][1]}</span></span><span class="act-route">${h(r.route)}</span><span class="act-msg" title="${h(r.text)}">${h(r.text)}</span></div>`;
+  }).join('') || '<p class="act-row">Nothing yet.</p>');
 }
 
 function drawInspector(now) {
