@@ -62,7 +62,7 @@ test('first run sends one summary, unchanged sends nothing, restart with same st
 
   await n1.check();
   assert.equal(sent.length, 1);
-  assert.match(sent[0].body, /2 items need you/);
+  assert.match(sent[0].body, /2 items need Jay/);
   assert.ok(!sent[0].body.includes('Secret body line 2'));
 
   await n1.check();
@@ -88,7 +88,7 @@ test('unchanged restart with 2005 waiting items sends nothing; forgotten only af
   const n1 = createNotifier({ fleetUrl, statePath, platform: 'win32', env: {}, sendToast: async m => sent.push(m) });
   await n1.check();
   assert.equal(sent.length, 1);
-  assert.match(sent[0].body, /2005 items need you/);
+  assert.match(sent[0].body, /2005 items need Jay/);
 
   const n2 = createNotifier({ fleetUrl, statePath, platform: 'win32', env: {}, sendToast: async m => sent.push(m) });
   await n2.check();
