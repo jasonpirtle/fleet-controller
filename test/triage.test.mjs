@@ -110,7 +110,9 @@ test('drawTriage survives out-of-range dates, preserves unterminated-rules inbox
   const chip = id => triage.split('<button ').find(c => c.includes(`data-need="${id}"`)) || '';
 
   assert.equal(fakes.document.title, '(5) Fleet Controller');
-  assert.ok(triage.includes('Needs you <span class="count-pill">5</span>'));
+  assert.ok(triage.includes('Needs Jay <span class="count-pill">5</span>'));
+  assert.ok(chip('msg_valid_date').includes('backend engineer'));
+  assert.ok(chip('send_bad_date').includes('product manager'));
 
   // Valid timestamp renders <time>; out-of-range timestamps render the item without <time> and escape hostile text.
   assert.ok(chip('msg_valid_date').includes('<time class="triage-time" datetime="'));
