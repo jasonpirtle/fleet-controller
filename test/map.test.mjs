@@ -85,6 +85,7 @@ test('inbox parsing strips rules and headers, skips rules-only items, guards ale
   assert.equal(parsed.topic, 'Build status');
   assert.equal(parsed.firstLine, 'First real line');
   assert.ok(parsed.body.includes('<img src=x onerror=alert(1)>'));
+  assert.ok(!parsed.body.includes('Fleet rules (FLEET.md'));
   assert.ok(!parsed.body.includes('fleet-admission'));
 
   const noTopic = parseInboxItem({ id: 'msg_notopic', time: { created: now }, payload: { text: 'From: anvil\nOne-line secret message' } }, new Set(['anvil']));
@@ -120,6 +121,61 @@ test('inbox parsing strips rules and headers, skips rules-only items, guards ale
   assert.equal(deduped.length, 1);
   assert.equal(deduped[0].kind, 'Inbox');
   assert.equal(deduped[0].handshakeId, 'send_dup');
+});
+
+test('unterminated Fleet rules headers preserve messages without exposing rules text', () => {
+  const unclosedWithFrom = parseInboxItem({
+    id: 'msg_unclosed_from',
+    time: { created: now },
+    payload: {
+      text: 'Fleet rules (FLEET.md, supplied for you -- do not go looking for the file):\n- secret rule 1\nFrom: anvil | Topic: Check\nFirst real line\n---\nSecond paragraph',
+    },
+  }, new Set(['anvil']));
+  assert.notEqual(unclosedWithFrom, null);
+  assert.equal(unclosedWithFrom.sender, 'anvil');
+  assert.equal(unclosedWithFrom.replyTo, 'anvil');
+  assert.equal(unclosedWithFrom.topic, 'Check');
+  assert.equal(unclosedWithFrom.firstLine, 'First real line');
+  assert.ok(unclosedWithFrom.body.includes('Second paragraph'));
+  assert.ok(!unclosedWithFrom.body.includes('Fleet rules') && !unclosedWithFrom.body.includes('secret rule 1'));
+
+  const unclosedAmbiguous = parseInboxItem({
+    id: 'msg_unclosed_ambiguous',
+    time: { created: now },
+    payload: {
+      text: 'Fleet rules (FLEET.md, supplied for you -- do not go looking for the file):\n- secret rule 1\nCould be message or rule',
+    },
+  });
+  assert.notEqual(unclosedAmbiguous, null);
+  assert.ok(unclosedAmbiguous.firstLine.length > 0);
+  assert.ok(!unclosedAmbiguous.firstLine.includes('Fleet rules') && !unclosedAmbiguous.firstLine.includes('secret rule 1'));
+  assert.ok(!unclosedAmbiguous.body.includes('Fleet rules') && !unclosedAmbiguous.body.includes('secret rule 1'));
+  assert.equal(unclosedAmbiguous.firstLine, unclosedAmbiguous.body);
+
+  const unclosedHeaderOnly = parseInboxItem({
+    id: 'msg_unclosed_only',
+    time: { created: now },
+    payload: {
+      text: 'Fleet rules (FLEET.md, supplied for you -- do not go looking for the file):',
+    },
+  });
+  assert.notEqual(unclosedHeaderOnly, null);
+  assert.ok(unclosedHeaderOnly.firstLine.length > 0);
+  assert.ok(!unclosedHeaderOnly.firstLine.includes('Fleet rules'));
+
+  const unclosedAfterFrom = parseInboxItem({
+    id: 'msg_unclosed_after_from',
+    time: { created: now },
+    payload: {
+      text: 'From: anvil | Topic: Check\nFleet rules (FLEET.md, supplied for you -- do not go looking for the file):\n- secret rule 1\nAmbiguous line',
+    },
+  }, new Set(['anvil']));
+  assert.equal(unclosedAfterFrom.sender, 'anvil');
+  assert.equal(unclosedAfterFrom.replyTo, 'anvil');
+  assert.equal(unclosedAfterFrom.topic, 'Check');
+  assert.ok(unclosedAfterFrom.firstLine.length > 0);
+  assert.ok(!unclosedAfterFrom.firstLine.includes('Fleet rules') && !unclosedAfterFrom.firstLine.includes('secret rule 1'));
+  assert.ok(!unclosedAfterFrom.body.includes('Fleet rules') && !unclosedAfterFrom.body.includes('secret rule 1'));
 });
 
 test('every station has its own place inside the map', () => {
