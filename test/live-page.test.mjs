@@ -190,7 +190,8 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
     for (const s of [app, fleet]) { s.closeAllConnections(); s.close(); }
   });
 
-  const on = {}, elements = new Map(), dialogs = [], storage = new Map();
+  const on = {}, globalOn = {}, elements = new Map(), dialogs = [], storage = new Map();
+  let activeInspectorInput = null;
   const element = () => {
     const el = {
       dataset: {}, style: {}, innerHTML: '', textContent: '', scrollTop: 0, returnValue: '',
@@ -213,13 +214,15 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   const realFetch = globalThis.fetch;
   const fakes = {
     document: {
-      title: '', activeElement: null, hidden: true, getElementById: get, querySelector: sel => (sel === '.inspector' ? element() : null), querySelectorAll: () => [],
+      title: '', activeElement: null, hidden: true,
+      getElementById: id => id === 'inspector-message' && get('insp-feed').innerHTML.includes('id="inspector-message"') ? activeInspectorInput : get(id),
+      querySelector: sel => (sel === '.inspector' ? element() : null), querySelectorAll: () => [],
       addEventListener: (type, f) => { on[type] = f; }, createElement: element, body: { append: d => dialogs.push(d) },
     },
     CSS: { escape: s => String(s).replace(/[^\w-]/g, '\\$&') },
     MouseEvent: class MouseEvent {},
   location: { search: '', hash: '#activity', href: 'http://localhost/#activity', assigned: '', assign(url) { this.assigned = url; } }, history: { replaceState() {} }, localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
-    matchMedia: q => ({ matches: q.includes('reduced-motion') }), addEventListener() {},
+     matchMedia: q => ({ matches: q.includes('reduced-motion') }), addEventListener: (type, fn) => { globalOn[type] = fn; },
      setInterval: (fn, ms) => { intervalFns.push(fn); const id = realSetInterval(fn, ms); intervals.push(id); return id; },
     fetch: (url, init = {}) => realFetch(String(url).startsWith('/') ? base + url : url, String(url).startsWith('/') ? { ...init, headers: { ...init.headers, origin: base } } : init),
   };
@@ -554,17 +557,31 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
     if (!sessionLogs.has(id)) sessionLogs.set(id, { dataset: { sessionId: id }, scrollTop: 0, scrollHeight: 700, clientHeight: 100 });
     return sessionLogs.get(id);
   };
+  const focusinCursorPositions = [];
   const inspectorInput = {
-    value: 'half written message', selectionStart: 7, selectionEnd: 7,
+    id: 'inspector-message', value: 'half written message', selectionStart: 5, selectionEnd: 5,
     dataset: { inspectorMessageInput: 'anvil' },
-    focus() { fakes.document.activeElement = this; },
+    focus() {
+      this.value = '';
+      this.selectionStart = this.selectionEnd = 0;
+      focusinCursorPositions.push(0);
+      fakes.document.activeElement = this;
+      on.focusin({ target: this });
+    },
     setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
     closest(sel) { return sel === '[data-inspector-message-input]' ? this : null; },
   };
   const wireInput = {
+    id: 'inspector-message',
     value: '', selectionStart: 0, selectionEnd: 0,
     dataset: { inspectorMessageInput: 'wire' },
-    focus() { fakes.document.activeElement = this; },
+    focus() {
+      this.value = '';
+      this.selectionStart = this.selectionEnd = 0;
+      focusinCursorPositions.push(0);
+      fakes.document.activeElement = this;
+      on.focusin({ target: this });
+    },
     setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
     closest(sel) { return sel === '[data-inspector-message-input]' ? this : null; },
   };
@@ -575,8 +592,14 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
       const id = /data-session-id="([^"]+)"/.exec(get('insp-feed').innerHTML)?.[1];
       return id ? sessionLog(id) : null;
     }
-    return selector === '[data-inspector-message-input]' && sessionVisible ? inputs[selectedForInspector] : null;
+    if (selector === '[data-inspector-message-input]' && sessionVisible) {
+      activeInspectorInput = inputs[selectedForInspector];
+      return activeInspectorInput;
+    }
+    return null;
   };
+  get('insp-feed').contains = target => target === activeInspectorInput;
+  activeInspectorInput = inspectorInput;
   const anvilLog = sessionLog('ses_anvil_1');
   anvilLog.scrollTop = 25;
   fakes.document.activeElement = inspectorInput;
@@ -584,6 +607,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.equal(inspectorInput.value, 'half written message');
   const priorSessionReads = reads.filter(path => path === '/sessions/ses_anvil_1/messages').length;
   const realNow = Date.now;
+  const focusinsBeforeMessageRefresh = focusinCursorPositions.length;
   Date.now = () => realNow() + 6000;
   intervalFns[0]();
   await waitFor(() => reads.filter(path => path === '/sessions/ses_anvil_1/messages').length > priorSessionReads);
@@ -592,7 +616,10 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.ok(get('insp-feed').innerHTML.indexOf('Full text read from the session by item_id.') < get('insp-feed').innerHTML.indexOf('A newer live reply.'), 'newest conversation item is last');
   assert.equal(anvilLog.scrollTop, 25, 'a live reply update preserves the reader position when they are scrolled up');
   assert.equal(inspectorInput.value, 'half written message', 'new session messages preserve the draft');
-  assert.equal(inspectorInput.selectionStart, 7, 'new session messages preserve the cursor');
+  assert.equal(inspectorInput.selectionStart, 5, '(1) new messages preserve the cursor when replacement-box focusin reports zero');
+  assert.ok(focusinCursorPositions.length > focusinsBeforeMessageRefresh && focusinCursorPositions.slice(focusinsBeforeMessageRefresh).includes(0), '(1) the fake replacement textarea dispatches focusin at cursor zero');
+  const afterTypingXX = `${inspectorInput.value.slice(0, inspectorInput.selectionStart)}XX${inspectorInput.value.slice(inspectorInput.selectionEnd)}`;
+  assert.equal(afterTypingXX, 'half XXwritten message', '(1) typing continues at the preserved insertion point');
   assert.equal(fakes.document.activeElement, inspectorInput, 'new session messages preserve focus');
   on.focusin({ target: inspectorInput });
   const overviewButton = {
@@ -619,12 +646,34 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.doesNotMatch(get('insp-feed').innerHTML, /half written message/, 'overview does not expose the Session draft');
   showSession();
   assert.match(get('insp-feed').innerHTML, /half written message/, 'switching back restores the Session draft');
-  assert.equal(inspectorInput.selectionStart, 7, 'tab changes restore the cursor');
+  assert.equal(inspectorInput.selectionStart, 5, 'tab changes restore the cursor');
   assert.equal(fakes.document.activeElement, inspectorInput, 'tab changes restore focus');
+  globalOn.pointerdown();
   on.pointerdown({ target: overviewButton });
   on.focusout({ target: inspectorInput });
-  showOverview();
-  showSession();
+  sessionVisible = false;
+  fakes.document.activeElement = overviewButton;
+  on.click({ target: overviewButton });
+  globalOn.pointerup();
+  await new Promise(resolve => setTimeout(resolve, 180));
+  globalOn.pointerdown();
+  on.pointerdown({ target: sessionButton });
+  sessionVisible = true;
+  fakes.document.activeElement = sessionButton;
+  on.click({ target: sessionButton });
+  globalOn.pointerup();
+  await new Promise(resolve => setTimeout(resolve, 180));
+  assert.equal(inspectorInput.selectionStart, 5, '(2) delayed redraw after mouse-up restores cursor');
+  assert.equal(fakes.document.activeElement, inspectorInput, '(2) delayed redraw after mouse-up restores focus');
+  assert.match(get('insp-feed').innerHTML, /half written message/, '(2) delayed redraw restores text');
+  on.pointerdown({ target: overviewButton });
+  on.focusout({ target: inspectorInput });
+  sessionVisible = false;
+  fakes.document.activeElement = overviewButton;
+  on.click({ target: overviewButton });
+  sessionVisible = true;
+  fakes.document.activeElement = sessionButton;
+  on.click({ target: sessionButton });
   assert.equal(fakes.document.activeElement, inspectorInput, 'pointerdown fallback restores focus when focusout has no relatedTarget');
   const searchBox = { closest: () => null };
   on.pointerdown({ target: searchBox });
