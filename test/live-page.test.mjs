@@ -86,6 +86,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
       '/agents/context': {
         data: [
           { agent: 'anvil', session_id: 'ses_anvil_1', tokens: 12_000, limit: 150_000, idle: false, last_at: new Date().toISOString() },
+          { agent: 'wire', session_id: 'claude-cli:wire', tokens: 8_000, limit: 150_000, idle: true, last_at: new Date().toISOString() },
           { agent: 'fe-agent', session_id: 'ses_named_fe', tokens: 8_000, limit: 150_000, idle: false, last_at: new Date().toISOString() },
         ],
       },
@@ -157,6 +158,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
         }],
       },
       '/sessions/ses_anvil_1/messages': { data: [{ id: 'item_session_hit', type: 'user', text: 'Full text read from the session by item_id.' }] },
+      '/sessions/claude-cli%3Awire/messages': { data: [{ id: 'wire-session-text', type: 'assistant', text: 'Claude lane session.' }] },
       '/launches/lch_demo': { data: { id: 'lch_demo', text: 'Full request read from the launch record.' } },
       '/agents/human-supervisor/inbox': { session_id: 'ses_dynamic_99', data: inbox },
     };
@@ -507,6 +509,38 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   dialogs.at(-1).submit('stop');
   await waitFor(() => writes.some(([method, path]) => method === 'POST' && path === '/sessions/ses_seat_app/interrupt'));
   assert.ok(!writes.some(([, path]) => path.includes('/agents/fe/')));
+
+  const writesBeforeSessionTab = writes.length;
+  on.click({ target: { closest: sel => sel === '[data-inspector-tab]' ? { dataset: { inspectorTab: 'session' } } : null } });
+  assert.match(get('insp-head').innerHTML, /aria-selected="true" data-inspector-tab="session"/);
+  assert.equal(storage.get('fleet-controller-inspector-tab'), 'session');
+  assert.match(get('insp-feed').innerHTML, /ticket session is read-only/);
+  assert.doesNotMatch(get('insp-feed').innerHTML, /data-inspector-message=/);
+  assert.match(get('insp-feed').innerHTML, /Open in Helm/);
+  const refreshReads = reads.length;
+  intervalFns[0]();
+  await waitFor(() => reads.length > refreshReads);
+  assert.match(get('insp-head').innerHTML, /aria-selected="true" data-inspector-tab="session"/, 'chosen tab persists across refresh');
+  assert.match(get('dock').innerHTML, /data-stop-session="ses_seat_app"/);
+  on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'anvil' } } : null } });
+  assert.match(get('insp-head').innerHTML, /aria-selected="true" data-inspector-tab="session"/, 'chosen tab persists when another agent is selected');
+  await waitFor(() => get('insp-feed').innerHTML.includes('Full text read from the session by item_id.'));
+  assert.match(get('insp-feed').innerHTML, /http:\/\/127\.0\.0\.1:8840\/#s=ses_anvil_1/);
+  assert.match(get('insp-feed').innerHTML, /data-inspector-message="anvil"/);
+  assert.match(get('insp-feed').innerHTML, /Full text read from the session by item_id/);
+  assert.equal(writes.length, writesBeforeSessionTab, 'opening sessions does not send an agent message');
+  const msgForm = { dataset: { inspectorMessage: 'anvil' }, elements: { message: { value: 'Inspector message' } } };
+  on.submit({ target: { closest: sel => sel === '[data-inspector-message]' ? msgForm : null }, preventDefault() {} });
+  await waitFor(() => writes.some(([, path, body]) => path === '/agents/anvil/inbox' && body?.text === 'Inspector message'));
+  assert.ok(writes.some(([, path, body]) => path === '/agents/anvil/inbox' && body?.from === 'human-supervisor' && body?.track === true));
+  on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'wire' } } : null } });
+  await waitFor(() => get('insp-feed').innerHTML.includes('Claude lane session.'));
+  assert.match(get('insp-feed').innerHTML, /Helm shows OpenCode sessions only/);
+  assert.doesNotMatch(get('insp-feed').innerHTML, /href="http:\/\/127\.0\.0\.1:8840/);
+  assert.match(get('insp-feed').innerHTML, /Open in Assistant/);
+  on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'po-agent' } } : null } });
+  await waitFor(() => get('insp-feed').innerHTML.includes('No session is available'));
+  assert.match(get('insp-feed').innerHTML, /data-inspector-message="po-agent"/);
 
   tickets = tickets.map(t => t.id === 'tkt_seat_app' ? { ...t, state: 'done' }
     : t.id === 'tkt_seat_docs' ? { ...t, hops: [...t.hops, { stage: 'test', agent: 'pt', session_id: 'ses_docs_pt', state: 'running', started: new Date().toISOString() }] }

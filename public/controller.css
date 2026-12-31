@@ -675,6 +675,18 @@ kbd {
   color: var(--text-3);
   margin-top: 2px;
 }
+.insp-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); }
+.insp-tab { border: 0; border-bottom: 2px solid transparent; padding: 8px 12px; color: var(--text-2); background: transparent; font: inherit; cursor: pointer; }
+.insp-tab.active { color: var(--text); border-bottom-color: #38bdf8; }
+.insp-tab:focus-visible, .insp-session-tools a:focus-visible, .insp-message-form button:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
+.insp-session-tools { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.insp-session-log { display: grid; gap: 8px; max-height: min(48vh, 480px); overflow-y: auto; align-content: start; }
+.insp-session-message { padding: 9px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); overflow-wrap: anywhere; }
+.insp-session-message p { margin: 5px 0 0; white-space: pre-wrap; }
+.insp-session-message.assistant { border-color: rgba(124, 58, 237, .35); }
+.insp-message-form { display: grid; gap: 7px; }
+.insp-message-form textarea { width: 100%; min-height: 56px; resize: vertical; color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px; font: inherit; }
+.action-disabled-reason { display: block; font-size: 10px; color: var(--text-3); }
 
 .kpi-grid {
   display: grid;
@@ -1203,6 +1215,9 @@ dialog.form { width: min(540px, calc(100% - 32px)); max-height: calc(100% - 32px
   .handoff-detail { right: 12px; width: min(420px, calc(100vw - 24px)); bottom: 12px; }
 }
 @media (max-width: 560px) {
+  .insp-tabs { width: 100%; }
+  .insp-tab { flex: 1; min-height: 40px; }
+  .insp-session-log { max-height: 42vh; }
   .brand { flex-wrap: wrap; }
   .api-tag { max-width: 100%; overflow: hidden; }
   #connection { max-inline-size: 24ch; }
