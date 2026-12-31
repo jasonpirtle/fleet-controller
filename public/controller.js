@@ -337,7 +337,7 @@ function drawTopology() {
   const edges = links.map(l => {
     const a = places.get(l.from), b = places.get(l.to);
     if (!a || !b) return '';
-    const c = curve(a, b, l.kind, { others: L.nodes.filter(n => n !== a && n !== b), height: L.height, taken }), kind = kindOf(l);
+    const c = curve(a, b, l.kind, { others: L.nodes.filter(n => n !== a && n !== b), width: L.width, height: L.height, taken }), kind = kindOf(l);
     return { hot: touches(l), html: `<path class="t-edge ${kind}${kind === 'msg' ? ' dash' : ''}${touches(l) ? ' hot' : ' dim'}" data-key="${h(l.key)}" d="${c.d}" marker-end="url(#ar-${kind})"><title>${h(`${labelOf(l.from)} to ${labelOf(l.to)}: ${l.text}`)}</title></path>` };
   }).filter(Boolean).sort((a, b) => a.hot - b.hot);
   put(canvas, `<svg viewBox="0 0 ${L.width} ${L.height}" id="topoSvg" width="${L.width}" height="${L.height}" role="group" aria-label="Agents and the work moving between them"><defs>${[['ticket', '#38bdf8'], ['msg', '#a78bfa']].map(([k, c]) => `<marker id="ar-${k}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1.3 8.8 5 0 8.7z" fill="${c}"/></marker>`).join('')}</defs>

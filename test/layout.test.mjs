@@ -62,3 +62,11 @@ test('desktop header controls and sample connection label stay on one line', () 
   assert.match(controller, /textContent\s*=\s*'Sample data'/);
   assert.doesNotMatch(controller, /textContent\s*=\s*'Sample data, nothing is sent'/);
 });
+
+test('topology SVG size comes from its attributes, not a CSS width or height rule', () => {
+  const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  for (const [, selector, declarations] of rules) {
+    if (!selector.includes('svg') || selector.includes('.radial-menu')) continue;
+    assert.doesNotMatch(declarations, /(?:^|;)\s*(?:min-|max-)?(?:width|height)\s*:/, selector.trim());
+  }
+});
