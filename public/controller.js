@@ -528,6 +528,18 @@ async function resolveHandoffMessage(m) {
   try {
     const recipient = stationOf(m.to);
     const sessionId = m.session_id || recipient?.session || (data.context || []).find(x => x.agent === (m.originalTo || m.to))?.session_id;
+    if (/^lch_/i.test(String(m.item_id))) {
+      const result = await A.send({ method: 'GET', path: `/api/launches/${encodeURIComponent(m.item_id)}` });
+      const launch = result.body?.data || result.body?.data?.[0];
+      const text = messageText(launch) || launch?.request || launch?.prompt || launch?.input;
+      if (typeof text === 'string' && text.trim()) handoffMessages.set(m.id, text);
+      if (!sessionId && launch?.session_id) {
+        const messages = await A.send({ method: 'GET', path: `/api/sessions/${encodeURIComponent(launch.session_id)}/messages` });
+        const item = messages.body?.data?.find?.(x => String(x.id) === String(m.item_id));
+        const sessionText = messageText(item);
+        if (sessionText) handoffMessages.set(m.id, sessionText);
+      }
+    }
     if (sessionId) {
       const result = await A.send({ method: 'GET', path: `/api/sessions/${encodeURIComponent(sessionId)}/messages` });
       const item = result.body?.data?.find?.(x => String(x.id) === String(m.item_id));

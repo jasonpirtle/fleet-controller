@@ -157,6 +157,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
         }],
       },
       '/sessions/ses_anvil_1/messages': { data: [{ id: 'item_session_hit', type: 'user', text: 'Full text read from the session by item_id.' }] },
+      '/launches/lch_demo': { data: { id: 'lch_demo', text: 'Full request read from the launch record.' } },
       '/agents/human-supervisor/inbox': { session_id: 'ses_dynamic_99', data: inbox },
     };
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -421,10 +422,10 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   clickActivityMove('send_live_old_row:wire', 'wire');
   assert.match(get('handoff-detail').innerHTML, /Topic: Older than six hours/);
   clickActivityMove('send_live_lch:wire', 'wire');
-  await waitFor(() => reads.includes('/sessions/ses_anvil_1/messages'));
-  assert.match(get('handoff-detail').innerHTML, /The full text is not saved for this agent/);
+  await waitFor(() => get('handoff-detail').innerHTML.includes('Full request read from the launch record.'));
+  assert.ok(reads.includes('/launches/lch_demo'), 'launch item IDs are resolved through the launch read');
+  assert.match(get('handoff-detail').innerHTML, /Full request read from the launch record/);
   assert.doesNotMatch(get('handoff-detail').innerHTML, /send-114db0f9/);
-  assert.equal(reads.includes('/launches/lch_demo'), false, 'lch items never trigger a guessed launch read');
   const activityTicket = get('activity').innerHTML.match(/<div class="act-row"[^>]*data-handoff="([^"]*tkt_seat_app[^"]*)"[^>]*data-focus="row-[^"]*"[^>]*>/);
   assert.ok(activityTicket, 'ticket activity row has detail action');
   const activityKey = activityTicket[1].replaceAll('&#62;', '>').replaceAll('&#60;', '<');
