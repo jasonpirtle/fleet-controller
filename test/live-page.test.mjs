@@ -555,12 +555,14 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
     dataset: { inspectorMessageInput: 'anvil' },
     focus() { fakes.document.activeElement = this; },
     setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
+    closest(sel) { return sel === '[data-inspector-message-input]' ? this : null; },
   };
   const wireInput = {
     value: '', selectionStart: 0, selectionEnd: 0,
     dataset: { inspectorMessageInput: 'wire' },
     focus() { fakes.document.activeElement = this; },
     setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
+    closest(sel) { return sel === '[data-inspector-message-input]' ? this : null; },
   };
   const inputs = { anvil: inspectorInput, wire: wireInput };
   let selectedForInspector = 'anvil', sessionVisible = true;
@@ -583,14 +585,45 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.equal(inspectorInput.value, 'half written message', 'new session messages preserve the draft');
   assert.equal(inspectorInput.selectionStart, 7, 'new session messages preserve the cursor');
   assert.equal(fakes.document.activeElement, inspectorInput, 'new session messages preserve focus');
+  on.focusin({ target: inspectorInput });
+  const overviewButton = {
+    dataset: { inspectorTab: 'overview' },
+    closest(sel) { return sel === '[data-inspector-tab]' ? this : null; },
+  };
+  const sessionButton = {
+    dataset: { inspectorTab: 'session' },
+    closest(sel) { return sel === '[data-inspector-tab]' ? this : null; },
+  };
+  on.pointerdown({ target: overviewButton });
+  on.focusout({ target: inspectorInput, relatedTarget: overviewButton });
+  fakes.document.activeElement = overviewButton;
   sessionVisible = false;
-  on.click({ target: { closest: sel => sel === '[data-inspector-tab]' ? { dataset: { inspectorTab: 'overview' } } : null } });
+  on.click({ target: overviewButton });
   assert.doesNotMatch(get('insp-feed').innerHTML, /half written message/, 'overview does not expose the Session draft');
+  fakes.document.activeElement = sessionButton;
   sessionVisible = true;
-  on.click({ target: { closest: sel => sel === '[data-inspector-tab]' ? { dataset: { inspectorTab: 'session' } } : null } });
+  on.click({ target: sessionButton });
   assert.match(get('insp-feed').innerHTML, /half written message/, 'switching back restores the Session draft');
   assert.equal(inspectorInput.selectionStart, 7, 'tab changes restore the cursor');
   assert.equal(fakes.document.activeElement, inspectorInput, 'tab changes restore focus');
+  on.pointerdown({ target: overviewButton });
+  on.focusout({ target: inspectorInput });
+  fakes.document.activeElement = overviewButton;
+  sessionVisible = false;
+  on.click({ target: overviewButton });
+  fakes.document.activeElement = sessionButton;
+  sessionVisible = true;
+  on.click({ target: sessionButton });
+  assert.equal(fakes.document.activeElement, inspectorInput, 'pointerdown fallback restores focus when focusout has no relatedTarget');
+  const searchBox = { closest: () => null };
+  on.pointerdown({ target: searchBox });
+  on.focusout({ target: inspectorInput, relatedTarget: searchBox });
+  fakes.document.activeElement = searchBox;
+  const beforeUnfocusedRefresh = reads.length;
+  intervalFns[0]();
+  await waitFor(() => reads.length > beforeUnfocusedRefresh);
+  assert.equal(fakes.document.activeElement, searchBox, 'refresh does not steal focus from another element');
+  assert.match(get('insp-feed').innerHTML, /half written message/, 'blur to another element keeps the draft');
   selectedForInspector = 'wire';
   on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'wire' } } : null } });
   await waitFor(() => get('insp-feed').innerHTML.includes('Claude lane session.'));

@@ -13,6 +13,7 @@ const HELM_BASE = 'http://127.0.0.1:8840/#s=';
 let inspectorTab = localStorage.getItem('fleet-controller-inspector-tab') === 'session' ? 'session' : 'overview';
 const inspectorSessions = new Map();
 const inspectorDrafts = new Map(), inspectorSendErrors = new Map(), inspectorSending = new Set();
+let restoreInspectorDraftFocus = false;
 const initials = name => (name.split(/[-_. ]+/).filter(Boolean).map(w => w[0]).join('').slice(0, 2) || '?').toUpperCase().padEnd(2, name[1]?.toUpperCase() || '');
 const COLORS = { pm: '#7c3aed', be: '#0369a1', pe: '#0369a1', sr: '#4338ca', fe: '#b45309', devops: '#0e7490', pt: '#15803d', qa: '#15803d', po: '#be185d' };
 const colorOf = role => COLORS[role] || '#475569';
@@ -647,11 +648,13 @@ function putInspectorFeed(html) {
   const feed = $('insp-feed');
   const oldLog = feed.querySelector('.insp-session-log');
   const oldInput = feed.querySelector('[data-inspector-message-input]');
+  let restoreFocus = restoreInspectorDraftFocus;
   if (oldInput) {
     const draft = inspectorDrafts.get(oldInput.dataset.inspectorMessageInput) || {};
+    restoreFocus = restoreFocus && draft.restoreFocus;
     inspectorDrafts.set(oldInput.dataset.inspectorMessageInput, {
       ...draft, text: oldInput.value, start: oldInput.selectionStart, end: oldInput.selectionEnd,
-      focused: document.activeElement === oldInput || draft.focused,
+      focused: document.activeElement === oldInput,
     });
   }
   const top = oldLog?.scrollTop || 0;
@@ -666,7 +669,11 @@ function putInspectorFeed(html) {
   const draft = input && inspectorDrafts.get(input.dataset.inspectorMessageInput);
   if (input && draft) {
     input.value = draft.text || '';
-    if (draft.focused) {
+    if (draft.focused || restoreFocus) {
+      if (restoreFocus) {
+        draft.restoreFocus = false;
+        restoreInspectorDraftFocus = false;
+      }
       input.focus({ preventScroll: true });
       input.setSelectionRange?.(draft.start ?? input.value.length, draft.end ?? input.value.length);
     }
@@ -1376,9 +1383,14 @@ document.addEventListener('click', e => {
   const on = sel => e.target.closest(sel);
   const inspectorTabButton = on('[data-inspector-tab]');
   if (inspectorTabButton) {
-    inspectorTab = inspectorTabButton.dataset.inspectorTab === 'session' ? 'session' : 'overview';
+    const openingSession = inspectorTabButton.dataset.inspectorTab === 'session';
+    const draft = inspectorDrafts.get(selected);
+    restoreInspectorDraftFocus = Boolean(openingSession && draft?.restoreFocus);
+    inspectorTab = openingSession ? 'session' : 'overview';
     localStorage.setItem('fleet-controller-inspector-tab', inspectorTab);
-    return draw();
+    draw();
+    restoreInspectorDraftFocus = false;
+    return;
   }
   const stopSessionButton = on('[data-stop-session]');
   if (stopSessionButton) {
@@ -1456,7 +1468,14 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('focusin', e => {
   const input = e.target.closest?.('[data-inspector-message-input]');
-  if (!input) return;
+  const tab = e.target.closest?.('[data-inspector-tab]');
+  if (!input) {
+    if (!tab) {
+      const draft = inspectorDrafts.get(selected);
+      if (draft?.restoreFocus) inspectorDrafts.set(selected, { ...draft, restoreFocus: false });
+    }
+    return;
+  }
   const previous = inspectorDrafts.get(input.dataset.inspectorMessageInput) || {};
   inspectorDrafts.set(input.dataset.inspectorMessageInput, {
     ...previous, text: input.value, start: input.selectionStart, end: input.selectionEnd, focused: true,
@@ -1466,9 +1485,30 @@ document.addEventListener('focusout', e => {
   const input = e.target.closest?.('[data-inspector-message-input]');
   if (!input) return;
   const previous = inspectorDrafts.get(input.dataset.inspectorMessageInput) || {};
+  const tabTarget = e.relatedTarget?.closest?.('[data-inspector-tab]');
   inspectorDrafts.set(input.dataset.inspectorMessageInput, {
     ...previous, text: input.value, start: input.selectionStart, end: input.selectionEnd, focused: false,
+    restoreFocus: Boolean(tabTarget || previous.restoreFocus),
   });
+});
+document.addEventListener('pointerdown', e => {
+  const input = e.target.closest?.('[data-inspector-message-input]');
+  const tab = e.target.closest?.('[data-inspector-tab]');
+  if (tab) {
+    const activeInput = document.activeElement?.closest?.('[data-inspector-message-input]');
+    if (activeInput) {
+      const id = activeInput.dataset.inspectorMessageInput;
+      const previous = inspectorDrafts.get(id) || {};
+      inspectorDrafts.set(id, {
+        ...previous, text: activeInput.value, start: activeInput.selectionStart, end: activeInput.selectionEnd,
+        focused: false, restoreFocus: true,
+      });
+    }
+    return;
+  }
+  if (input) return;
+  const draft = inspectorDrafts.get(selected);
+  if (draft?.restoreFocus) inspectorDrafts.set(selected, { ...draft, restoreFocus: false });
 });
 document.addEventListener('dblclick', e => {
   if (e.target.closest?.('#assistant-panel')) return;
