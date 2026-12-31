@@ -227,7 +227,8 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   press('1');
   assert.match(get('board').innerHTML, /No agents are on open tickets in empty-project/);
   press('2');
-  assert.match(get('topo').innerHTML, /No agents are on open tickets in empty-project/);
+  assert.match(get('topo').innerHTML, /Idle · 0/);
+  assert.match(get('topo').innerHTML, /aria-label="Jay, Requests and answers"/);
   chooseFilter('ateam');
   assert.ok(topologyNode('anvil'));
   assert.equal(topologyNode('wire'), '');
@@ -273,15 +274,20 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.match(get('tally').textContent, /^6 working/);
   on.keydown({ key: '2', target: {}, preventDefault() {} });
   assert.ok(get('topo').innerHTML.includes('<svg viewBox='));
-  assert.match(get('topo').innerHTML, /<svg viewBox="0 0 1060 \d+" id="topoSvg" width="1060" height="\d+"/);
-  assert.match(get('topo').innerHTML, /<rect class="t-box"[^>]*width="185" height="82"/);
+  assert.match(get('topo').innerHTML, /<svg viewBox="0 0 1061 \d+" id="topoSvg" width="1061" height="\d+"/);
+  assert.match(get('topo').innerHTML, /class="t-avatar-circle"[^>]*r="25"/);
+  assert.doesNotMatch(get('topo').innerHTML, /class="t-col"/);
+  assert.match(get('topo').innerHTML, /t-key-item[^]*>Support/);
   for (const [seat, workspace] of [[appSeat, 'app'], [docsSeat, longWorkspace], [nextSeat, 'next']]) {
     const html = topologyNode(seat);
     assert.ok(html.includes(`data-agent="${seat}"`));
-    const visibleWorkspace = workspace.length > 23 ? `${workspace.slice(0, 22)}…` : workspace;
-    assert.ok(html.includes('class="t-project"') && html.includes(`>${visibleWorkspace}</text>`));
-    assert.ok(html.includes(`, ${workspace},`), 'full project remains in the accessible label');
-    assert.ok(html.includes(`<title>`) && html.includes(` — ${workspace} ·`), 'full project remains in the title');
+    assert.ok(html.includes('class="t-circle-name"'));
+    const accessible = html.match(/aria-label="([^"]*)"/)?.[1] || '';
+    assert.ok(accessible.includes(workspace), 'full project remains accessible');
+    assert.ok(accessible.includes(seat === docsSeat ? 'tkt_seat_docs' : seat === appSeat ? 'tkt_seat_app' : 'tkt_seat_next'), 'full ticket remains accessible');
+    assert.ok(html.includes(`<title>`) && html.includes(`${workspace}, tkt_`), 'full project and ticket remain in the tooltip');
+    assert.doesNotMatch(html, /class="t-circle-ticket"/, 'ticket ID is not drawn under a circle');
+    assert.ok(get('topo').innerHTML.includes('class="t-branch-meta"'), 'project and stage are shown above ticket branches');
   }
   assert.notEqual(topologyNode(appSeat), topologyNode(docsSeat));
   assert.ok(get('topo').innerHTML.includes('tkt_seat_app'));
@@ -289,6 +295,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.ok(flowHtml.includes('seat:flow:tkt_flow_live'));
   assert.ok(flowHtml.includes('Done'));
   assert.ok(flowHtml.includes('sender: claude-code-jay-session'));
+  assert.match(flowHtml, /class="t-edge ticket return dash/);
   assert.match(flowHtml, /class="t-edge ticket[^"]*newest/);
   assert.equal((flowHtml.match(/class="t-edge ticket/g) || []).length >= 4, true);
   const chooseTopo = value => on.click({ target: { closest: sel => sel === '[data-filter]' ? { dataset: { filter: 'topo', value } } : null } });
@@ -297,6 +304,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.equal((get('topo').innerHTML.match(/class="t-edge msg/g) || []).length, 0);
   chooseTopo('msg');
   assert.equal((get('topo').innerHTML.match(/class="t-edge ticket/g) || []).length, 0);
+  assert.doesNotMatch(get('topo').innerHTML, /class="t-branch-edge"/);
   assert.ok((get('topo').innerHTML.match(/class="t-edge msg/g) || []).length > 0);
   chooseTopo('all');
   on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'seat:flow:tkt_flow_live:pm' } } : null } });

@@ -74,3 +74,12 @@ test('topology SVG size comes from its attributes, not a CSS width or height rul
 test('topology reserves a stable scrollbar gutter', () => {
   assert.match(rule('.topo-canvas'), /scrollbar-gutter:\s*stable/);
 });
+
+test('topology movement stops for reduced-motion preferences', () => {
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.t-edge\.dash\s*\{\s*animation:\s*none/);
+});
+
+test('context rings rotate around their own SVG circle', () => {
+  assert.match(rule('.t-context-ring'), /transform-box:\s*fill-box/);
+  assert.match(rule('.t-context-ring'), /transform-origin:\s*center/);
+});

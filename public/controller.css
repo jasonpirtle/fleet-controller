@@ -538,11 +538,45 @@ kbd {
 .t-edge.dash { stroke-dasharray: 5 6; animation: flow 1.5s linear infinite; }
 .t-edge.dim { opacity: 0.28 !important; }
 .t-edge.hot { stroke-width: 2.8; opacity: 1 !important; }
+.t-edge.return { stroke: #c084fc; }
+.t-edge.return.dash { stroke-dasharray: 6 5; }
+.t-edge-count { fill: var(--text); font: 700 11px var(--mono); paint-order: stroke; stroke: var(--bg-elev); stroke-width: 4px; text-anchor: middle; }
 @keyframes flow { to { stroke-dashoffset: -22; } }
 .t-node { cursor: pointer; transition: opacity 0.16s; }
 .t-node.done { opacity: .66; }
 .t-edge.newest { stroke-width: 3.2; opacity: 1 !important; }
+.t-branch-edge { fill: none; stroke: var(--info); stroke-width: 1.8; opacity: .72; }
 .t-node.dim { opacity: 0.6; }
+.t-stage-key { position: sticky; z-index: 1; top: 0; display: flex; justify-content: center; gap: 14px; padding: 6px 12px; background: var(--bg-elev); border-bottom: 1px solid var(--border); font-size: 10px; color: var(--text-2); }
+.t-key-item { display: inline-flex; align-items: center; gap: 5px; }
+.t-key-item i { width: 8px; height: 8px; border-radius: 50%; }
+.t-branch-title { font-size: 12px; font-weight: 700; fill: var(--text); }
+.t-branch-meta, .t-group-title { font-size: 10px; fill: var(--text-3); }
+.t-group-title { font-weight: 700; }
+.t-circle .t-avatar-circle { fill: #111722; stroke: #94a3b8; stroke-width: 2; }
+.t-circle.stage-plan .t-avatar-circle { stroke: #a78bfa; }
+.t-circle.stage-build .t-avatar-circle { stroke: #38bdf8; }
+.t-circle.stage-test .t-avatar-circle { stroke: #4ade80; }
+.t-circle.stage-accept .t-avatar-circle { stroke: #f472b6; }
+.t-circle.stage-support .t-avatar-circle { stroke: #94a3b8; }
+.t-circle.human .t-avatar-circle { fill: #111722; stroke: #e2e8f0; stroke-width: 2.5; }
+.t-circle .t-initials { fill: #fff; font: 700 12px var(--mono); text-anchor: middle; pointer-events: none; }
+.t-circle-name { font-size: 11px; font-weight: 650; fill: var(--text); }
+.t-circle-status { font-size: 10px; fill: var(--text-2); }
+.t-context-ring { fill: none; stroke: #64748b; stroke-width: 3; transform: rotate(-90deg); transform-box: fill-box; transform-origin: center; }
+.t-context-ring.warn { stroke: #f59e0b; }
+.t-context-ring.full { stroke: #ef4444; }
+.t-working-ring { fill: none; stroke: #38bdf8; stroke-width: 1.5; stroke-dasharray: 3 4; }
+.t-selection-ring { fill: none; stroke: var(--accent); stroke-width: 2; }
+.t-focus { display: none; fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 3 4; }
+.t-circle:focus { outline: none; }
+.t-circle:focus-visible .t-focus { display: inline; }
+.t-node.blocked .t-avatar-circle { stroke: #ef4444; stroke-width: 3; }
+.t-alert-mark { fill: #ef4444; stroke: var(--bg-elev); stroke-width: 1; }
+.t-alert-text { fill: #fff; font-size: 12px; font-weight: 800; text-anchor: middle; }
+@media (prefers-reduced-motion: reduce) {
+  .t-edge.dash { animation: none; }
+}
 
 /* ── Activity View ──────────────────────────────── */
 .act-list { display: grid; }

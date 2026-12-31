@@ -190,9 +190,9 @@ test('shows Jay, Needs Jay, each agent job, handles an agent with no role, escap
   // Topology: Jay node, agent job lines, no-role node has no job line, no "You" label, hostile text escaped.
   on.keydown({ key: '2', target: {}, preventDefault() {} });
   const topo = get('topo').innerHTML;
-  assert.ok(topo.includes('>Jay<') && topo.includes('aria-label="Jay"'));
-  assert.ok(topo.includes('>senior engineer<'));
-  assert.ok(topo.includes('>refactor engineer<'));
+  assert.ok(topo.includes('>Jay</text>') && topo.includes('aria-label="Jay, Requests and answers"'));
+  assert.ok(topo.includes('aria-label="claude, senior engineer'));
+  assert.ok(topo.includes('aria-label="very-long-agent-name-for-narrow-phone-screens, refactor engineer'));
   const lunaNode = topo.split('<g class="t-node').find(n => n.includes('data-agent="pt-luna"'));
   assert.ok(lunaNode && !lunaNode.includes('t-job') && !lunaNode.includes('null'));
   assert.ok(!topo.includes('>You<') && !topo.includes('aria-label="You"'));
