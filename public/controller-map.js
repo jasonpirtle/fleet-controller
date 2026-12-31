@@ -702,22 +702,23 @@ export function active(list, links, now) {
   return list.filter(s => seen.has(s.id) || s.state === 'working' || isTrouble(s.state) || (s.lastAt && now - s.lastAt < DAY_MS));
 }
 
-export const SIZE = { width: 1060, w: 174, h: 72, top: 40, row: 102 };
+export const SIZE = { width: 1060, w: 185, h: 82, top: 40, row: 102 };
 /** Fixed places for a set of stations. The person sits above Plan, where requests start. */
-export function layout(list, { person = true, minHeight = 0 } = {}) {
+export function layout(list, { person = true, minWidth = SIZE.width, minHeight = 0 } = {}) {
   const cols = COLUMNS.map(c => ({ ...c, items: list.filter(s => s.column === c.id) }));
   if (person) cols[0].items = [{ id: HUMAN, name: HUMAN_NAME, role: null, job: null, column: 'plan', state: 'you' }, ...cols[0].items];
   const used = cols.filter(c => c.items.length);
+  const width = Math.max(SIZE.width, Math.round(minWidth || 0));
   const most = Math.max(3, ...used.map(c => c.items.length));
   const height = Math.max(SIZE.top + most * SIZE.row, Math.round(minHeight));
-  const step = SIZE.width / Math.max(1, used.length);
+  const step = width / Math.max(1, used.length);
   const nodes = [];
   used.forEach((c, i) => {
     c.x = step * (i + 0.5);
     const free = (height - SIZE.top) / c.items.length;
     c.items.forEach((s, j) => nodes.push({ ...s, x: c.x, y: SIZE.top + free * (j + 0.5) }));
   });
-  return { nodes, columns: used.map(({ id, name, x }) => ({ id, name, x })), width: SIZE.width, height };
+  return { nodes, columns: used.map(({ id, name, x }) => ({ id, name, x })), width, height };
 }
 
 /** How much of a curve runs through stations it does not belong to (their edges included). */

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HUMAN, HUMAN_NAME, active, curve, jobOf, layout, lines, mainRole, moves, needs, parseInboxItem, stations, ticketSeats } from '../public/controller-map.js';
+import { HUMAN, HUMAN_NAME, SIZE, active, curve, jobOf, layout, lines, mainRole, moves, needs, parseInboxItem, stations, ticketSeats } from '../public/controller-map.js';
 import { sample } from '../public/controller-sample.js';
 
 const now = Date.parse('2026-12-27T12:00:00Z');
@@ -214,6 +214,17 @@ test('every station has its own place inside the map', () => {
   assert.equal(new Set(L.nodes.map(n => `${n.x},${n.y}`)).size, list.length + 1);
   for (const n of L.nodes) assert.ok(n.x > 0 && n.x < L.width && n.y > 34 && n.y < L.height);
   assert.match(curve(L.nodes[0], L.nodes[1]).d, /^M[-\d.]+ [-\d.]+Q/);
+});
+
+test('topology keeps drawn box dimensions with 1, 13, and 31 stations', () => {
+  for (const count of [1, 13, 31]) {
+    const list = Array.from({ length: count }, (_, i) => ({ id: `agent-${i}`, name: `agent-${i}`, column: 'build' }));
+    const L = layout(list, { minWidth: 390, minHeight: 300 });
+    assert.equal(L.width, SIZE.width);
+    assert.equal(L.nodes.length, count + 1);
+    assert.ok(L.height >= 300);
+    assert.deepEqual([SIZE.w, SIZE.h], [185, 82]);
+  }
 });
 
 test('the person is not also an agent, and unknown usage is not zero', () => {
