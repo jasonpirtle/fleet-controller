@@ -30,6 +30,7 @@ const fakes = {
   },
   location: { search: '?sample', hash: '', href: 'http://localhost/?sample', assigned: '', assign(url) { this.assigned = url; } }, history: { replaceState() {} }, localStorage: { getItem: () => null, setItem() {} },
   matchMedia: q => ({ matches: q.includes('reduced-motion') }), addEventListener() {},
+  MouseEvent: class MouseEvent {},
   fetch: () => { throw new Error('sample mode must not call fetch'); },
 };
 for (const [name, value] of Object.entries(fakes)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
@@ -39,6 +40,11 @@ const press = key => on.keydown({ key, target: {}, preventDefault() {} });
 const choose = agent => on.click({ target: { closest: sel => (sel === '[data-agent]' ? { dataset: { agent } } : null) } });
 const card = id => get('board').innerHTML.split('<article ').find(x => x.includes(`data-agent="${id}"`));
 const node = id => get('topo').innerHTML.split('<g class="t-node').find(x => x.includes(`data-agent="${id}"`));
+const topologyNode = id => {
+  const html = get('topo').innerHTML, at = html.indexOf(`data-agent="${id}"`);
+  const start = html.lastIndexOf('<g class="t-node', at), end = html.indexOf('</g>', at);
+  return start < 0 || end < 0 ? '' : html.slice(start, end + 4);
+};
 const label = html => html.match(/aria-label="([^"]*)"/)[1];
 const has = (html, ...words) => words.map(w => html.includes(w));
 
@@ -58,7 +64,41 @@ test('a card and a node show working, blocked, or both, in words and in signs', 
     }
   }
   press('1');
-  assert.match(get('tally').textContent, /^4 working/);
+  assert.match(get('tally').textContent, /^6 working/);
+  for (const [workspace, ticket] of [['sample-api', 'tkt_sample1'], ['sample-web', 'tkt_sample5']]) {
+    const id = `seat:${workspace}:${ticket}`;
+    assert.ok(card(id).includes(`Project:</span> ${workspace}`));
+    assert.ok(card(id).includes(`Stage:</span> ${workspace === 'sample-api' ? 'build' : 'test'}`));
+  }
+  press('2');
+  for (const [workspace, ticket] of [['sample-api', 'tkt_sample1'], ['sample-web', 'tkt_sample5']]) {
+    const id = `seat:${workspace}:${ticket}`, html = topologyNode(id);
+    assert.ok(html.includes('class="t-project"'));
+    assert.ok(html.includes(`>${workspace}</text>`));
+    assert.ok(html.includes(`aria-label="fe, frontend engineer, Working, ${workspace},`));
+  }
+  assert.notEqual(topologyNode('seat:sample-api:tkt_sample1'), topologyNode('seat:sample-web:tkt_sample5'));
+  press('1');
+});
+
+test('sample seat cards are keyboard selectable, searchable, and expose only their own session actions', () => {
+  const id = 'seat:sample-api:tkt_sample1';
+  const target = {
+    matches: () => true,
+    dispatchEvent() {
+      on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: id } } : null } });
+    },
+  };
+  on.keydown({ key: 'Enter', target, preventDefault() {} });
+  assert.match(get('insp-head').innerHTML, /Ticket: tkt_sample1/);
+  assert.match(get('insp-head').innerHTML, /sample-api/);
+  assert.match(get('insp-head').innerHTML, /build/);
+  assert.match(get('dock').innerHTML, /data-do="stop"/);
+  assert.doesNotMatch(get('dock').innerHTML, /data-do="(?:message|clear|start|model|bench|help|context)"/);
+  assert.match(get('insp-feed').innerHTML, /data-do="read"/);
+
+  on.keydown({ key: 'k', ctrlKey: true, target: {}, preventDefault() {} });
+  assert.ok(get('palette-list').innerHTML.includes('fe — sample-api · tkt_sample1'));
 });
 
 test('Test mode is switchable from the header and Ctrl K palette', () => {

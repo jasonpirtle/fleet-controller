@@ -422,6 +422,14 @@ kbd {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+.card-seat-meta {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.card-seat-meta span { color: var(--text-3); font-weight: 600; }
 
 .mini-ctx {
   display: grid;
@@ -1074,7 +1082,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .t-node:focus { outline: none; }
 .t-node:focus-visible .t-focus { display: inline; }
 .t-name { fill: var(--text); font-size: 13px; font-weight: 600; }
-.t-job { fill: var(--text-2); font-size: 11px; }
+.t-job, .t-project { fill: var(--text-2); font-size: 11px; }
 .t-sub { fill: var(--text-2); font: 11.5px var(--mono); }
 .t-col { fill: var(--text-3); font-size: 12.5px; font-weight: 600; text-anchor: middle; }
 .t-edge { opacity: .5; }

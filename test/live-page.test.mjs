@@ -40,6 +40,16 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   ];
   const reads = [];
   const writes = [];
+  let tickets = [
+    { id: 'tkt_seat_app', workspace: 'app', request: 'Fix <img src=x onerror=alert(1)>', state: 'open', stage: 'build', hops: [{ stage: 'build', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_app', state: 'running', started: new Date().toISOString() }] },
+    { id: 'tkt_seat_docs', workspace: 'documentation-reference-architecture', request: 'Document the API', state: 'open', stage: 'test', hops: [{ stage: 'test', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_docs', state: 'running', started: new Date().toISOString() }] },
+    { id: 'tkt_seat_next', workspace: 'next', request: 'Continue at test', state: 'open', stage: 'test', hops: [{ stage: 'build', agent: 'fe', session_id: 'ses_seat_old', state: 'done' }, { stage: 'test', agent: 'pt', session_id: 'ses_seat_pt', state: 'running', started: new Date().toISOString() }] },
+    { id: 'tkt_seat_ended', workspace: 'ended', request: 'Finished hop', state: 'open', hops: [{ stage: 'build', agent: 'pe', session_id: 'ses_seat_ended', state: 'done' }] },
+    { id: 'tkt_seat_done', workspace: 'done', request: 'Done ticket', state: 'done', hops: [{ stage: 'build', agent: 'be', session_id: 'ses_seat_done', state: 'running' }] },
+    { id: 'tkt_seat_cancelled', workspace: 'cancelled', request: 'Cancelled ticket', state: 'cancelled', hops: [{ stage: 'build', agent: 'pm', session_id: 'ses_seat_cancelled', state: 'running' }] },
+    { id: 'tkt_named_fe', workspace: 'named', request: 'Named agent work', state: 'open', hops: [{ stage: 'build', agent: 'fe-agent', session_id: 'ses_named_fe', state: 'running' }] },
+    { id: 'tkt_blocked_seat', workspace: 'blocked', request: 'Waiting on Jay', state: 'blocked', hops: [{ stage: 'build', agent: 'fe', session_id: 'ses_blocked', state: 'failed' }] },
+  ];
   const fleet = http.createServer(async (req, res) => {
     let text = '';
     for await (const c of req) text += c;
@@ -59,17 +69,19 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
           { agent: 'anvil', roles: [{ role: 'be', enabled: true }], model: 'openai/gpt-5', lane: 'opencode', lane_up: true },
           { agent: 'wire', roles: [{ role: 'fe', enabled: true }], model: 'anthropic/claude-sonnet-5', lane: 'claude-cli', lane_up: true },
           { agent: 'po-agent', roles: [{ role: 'po', enabled: true }], model: 'anthropic/claude-sonnet-5', lane: 'claude-cli', lane_up: true },
+          { agent: 'fe-agent', roles: [{ role: 'fe', enabled: true }], model: 'openai/named-model', lane: 'opencode', lane_up: true },
         ],
       },
       '/agents/context': {
         data: [
           { agent: 'anvil', session_id: 'ses_anvil_1', tokens: 12_000, limit: 150_000, idle: false, last_at: new Date().toISOString() },
+          { agent: 'fe-agent', session_id: 'ses_named_fe', tokens: 8_000, limit: 150_000, idle: false, last_at: new Date().toISOString() },
         ],
       },
       '/agents/usage': { data: [] },
       '/drivers': { data: [] },
       '/permissions': { data: [] },
-      '/tickets': { data: [] },
+      '/tickets': { data: tickets },
       '/handshakes': {
         data: [{
           msg_id: 'send_live_dup',
@@ -90,6 +102,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   const base = `http://127.0.0.1:${await listen(app)}`;
 
   const intervals = [];
+  const intervalFns = [];
   const realSetInterval = globalThis.setInterval;
   const realClearInterval = globalThis.clearInterval;
   t.after(() => {
@@ -124,9 +137,10 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
       addEventListener: (type, f) => { on[type] = f; }, createElement: element, body: { append: d => dialogs.push(d) },
     },
     CSS: { escape: s => String(s).replace(/[^\w-]/g, '\\$&') },
+    MouseEvent: class MouseEvent {},
   location: { search: '', hash: '#activity', href: 'http://localhost/#activity', assigned: '', assign(url) { this.assigned = url; } }, history: { replaceState() {} }, localStorage: { getItem: () => null, setItem() {} },
     matchMedia: q => ({ matches: q.includes('reduced-motion') }), addEventListener() {},
-    setInterval: (fn, ms) => { const id = realSetInterval(fn, ms); intervals.push(id); return id; },
+     setInterval: (fn, ms) => { intervalFns.push(fn); const id = realSetInterval(fn, ms); intervals.push(id); return id; },
     fetch: (url, init = {}) => realFetch(String(url).startsWith('/') ? base + url : url, String(url).startsWith('/') ? { ...init, headers: { ...init.headers, origin: base } } : init),
   };
   for (const [name, value] of Object.entries(fakes)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
@@ -140,9 +154,10 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.equal(fakes.location.assigned, '/?sample=#activity');
   assert.ok(reads.includes('/agents/human-supervisor/inbox'));
   assert.equal(intervals.length, 1);
-  assert.equal(fakes.document.title, '(3) Fleet Controller');
+  assert.equal(fakes.document.title, '(4) Fleet Controller');
   assert.equal(get('connection').textContent, 'Connected');
-  assert.ok(get('triage').innerHTML.includes('Needs Jay <span class="count-pill">3</span>'));
+  assert.ok(get('triage').innerHTML.includes('Needs Jay <span class="count-pill">4</span>'));
+  assert.equal(get('triage').innerHTML.split('data-need="tkt_blocked_seat"').length - 1, 1);
   assert.ok(get('triage').innerHTML.includes('Ready to merge?'));
   assert.ok(!get('triage').innerHTML.includes('Fleet rules (FLEET.md'));
   assert.ok(!get('triage').innerHTML.includes('fleet-admission'));
@@ -150,9 +165,59 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
 
   // Board, Topology, and Activity all draw cleanly on normal-mode data.
   on.keydown({ key: '1', target: {}, preventDefault() {} });
+  const boardCard = id => get('board').innerHTML.split('<article ').find(x => x.includes(`data-agent="${id}"`)) || '';
+  const topologyNode = id => {
+    const html = get('topo').innerHTML, at = html.indexOf(`data-agent="${id}"`);
+    const start = html.lastIndexOf('<g class="t-node', at), end = html.indexOf('</g>', at);
+    return start < 0 || end < 0 ? '' : html.slice(start, end + 4);
+  };
+  const longWorkspace = 'documentation-reference-architecture';
+  const appSeat = 'seat:app:tkt_seat_app', docsSeat = `seat:${encodeURIComponent(longWorkspace)}:tkt_seat_docs`, nextSeat = 'seat:next:tkt_seat_next';
   assert.ok(get('board').innerHTML.includes('data-agent="anvil"'));
+  for (const [seat, workspace, stage, ticket] of [
+    [appSeat, 'app', 'build', 'tkt_seat_app'], [docsSeat, longWorkspace, 'test', 'tkt_seat_docs'], [nextSeat, 'next', 'test', 'tkt_seat_next'],
+  ]) {
+    const html = boardCard(seat);
+    assert.ok(html.includes('class="card') && html.includes('is-working'));
+    assert.ok(html.includes(`Project:</span> ${workspace}`) && html.includes(`Stage:</span> ${stage}`));
+    assert.ok(html.includes(ticket));
+  }
+  assert.ok(!boardCard('seat:ended:tkt_seat_ended') && !boardCard('seat:done:tkt_seat_done') && !boardCard('seat:cancelled:tkt_seat_cancelled'));
+  assert.match(boardCard('seat:app:tkt_seat_app'), /&#60;img src=x onerror=alert\(1\)&#62;/);
+  assert.ok(!boardCard('seat:app:tkt_seat_app').includes('<img src=x'));
+  assert.ok(boardCard('fe-agent').includes('tkt_named_fe'));
+  assert.ok(!boardCard('fe-agent').includes('tkt_seat_app'));
+  assert.match(get('tally').textContent, /^5 working/);
   on.keydown({ key: '2', target: {}, preventDefault() {} });
   assert.ok(get('topo').innerHTML.includes('<svg viewBox='));
+  for (const [seat, workspace] of [[appSeat, 'app'], [docsSeat, longWorkspace], [nextSeat, 'next']]) {
+    const html = topologyNode(seat);
+    assert.ok(html.includes(`data-agent="${seat}"`));
+    const visibleWorkspace = workspace.length > 23 ? `${workspace.slice(0, 22)}…` : workspace;
+    assert.ok(html.includes('class="t-project"') && html.includes(`>${visibleWorkspace}</text>`));
+    assert.ok(html.includes(`, ${workspace},`), 'full project remains in the accessible label');
+    assert.ok(html.includes(`<title>`) && html.includes(` — ${workspace} ·`), 'full project remains in the title');
+  }
+  assert.notEqual(topologyNode(appSeat), topologyNode(docsSeat));
+  assert.ok(get('topo').innerHTML.includes('tkt_seat_app'));
+  on.keydown({ key: 'k', ctrlKey: true, target: {}, preventDefault() {} });
+  assert.ok(get('palette-list').innerHTML.includes('fe — app · tkt_seat_app'));
+  on.keydown({ key: 'Escape', target: {}, preventDefault() {} });
+
+  const keyboardTarget = {
+    matches: selector => selector === '[role="button"]',
+    dispatchEvent() { on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: appSeat } } : null } }); },
+  };
+  on.keydown({ key: 'Enter', target: keyboardTarget, preventDefault() {} });
+  assert.match(get('insp-head').innerHTML, /Project: app/);
+  assert.match(get('insp-head').innerHTML, /Ticket: tkt_seat_app/);
+  assert.match(get('dock').innerHTML, /data-do="stop"/);
+  assert.doesNotMatch(get('dock').innerHTML, /data-do="(?:message|clear|start|model|bench|help|context)"/);
+  assert.match(get('insp-feed').innerHTML, /data-do="read"/);
+  assert.ok(!reads.some(path => path.includes('/agents/seat%3A') || path === '/agents/fe/inbox'));
+  on.click({ target: { closest: sel => sel === '[data-do]' ? { dataset: { do: 'read' } } : null } });
+  await waitFor(() => reads.includes('/sessions/ses_seat_app/messages'));
+  assert.equal(writes.length, 0);
   on.keydown({ key: '3', target: {}, preventDefault() {} });
   assert.ok(get('activity').innerHTML.includes('po-agent'));
   on.keydown({ key: '1', target: {}, preventDefault() {} });
@@ -170,7 +235,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   // Mark inbox item Done via dynamic session_id.
   on.click({ target: { closest: sel => (sel === '[data-need]' ? { dataset: { need: 'msg_live_1' } } : null) } });
   dialogs.at(-1).submit('done');
-  await waitFor(() => writes.length >= 2 && fakes.document.title === '(2) Fleet Controller');
+  await waitFor(() => writes.length >= 2 && fakes.document.title === '(3) Fleet Controller');
   assert.deepEqual(writes[1], ['DELETE', '/sessions/ses_dynamic_99/inbox/msg_live_1', null]);
   assert.ok(!get('triage').innerHTML.includes('msg_live_1'));
 
@@ -184,15 +249,29 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
 
   on.click({ target: { closest: sel => (sel === '[data-need]' ? { dataset: { need: 'msg_live_alert' } } : null) } });
   dialogs.at(-1).submit('done');
-  await waitFor(() => writes.length >= 3 && fakes.document.title === '(1) Fleet Controller');
+  await waitFor(() => writes.length >= 3 && fakes.document.title === '(2) Fleet Controller');
   assert.deepEqual(writes[2], ['DELETE', '/sessions/ses_dynamic_99/inbox/msg_live_alert', null]);
   assert.ok(!get('triage').innerHTML.includes('msg_live_alert'));
 
   // Tracked duplicate item Done sends DELETE + handshake ack and reaches zero waiting.
   on.click({ target: { closest: sel => (sel === '[data-need]' ? { dataset: { need: 'msg_live_dup' } } : null) } });
   dialogs.at(-1).submit('done');
-  await waitFor(() => writes.length >= 5 && fakes.document.title === 'Fleet Controller');
+  await waitFor(() => writes.length >= 5 && fakes.document.title === '(1) Fleet Controller');
   assert.ok(writes.some(([m, p]) => m === 'DELETE' && p === '/sessions/ses_dynamic_99/inbox/msg_live_dup'));
   assert.ok(writes.some(([m, p, b]) => m === 'POST' && p === '/handshakes/send_live_dup/ack' && b?.agent === 'human-supervisor'));
-  assert.ok(get('triage').innerHTML.includes('Nothing is waiting for you.'));
+  assert.ok(get('triage').innerHTML.includes('Needs Jay <span class="count-pill">1</span>'));
+  assert.equal(get('triage').innerHTML.split('data-need="tkt_blocked_seat"').length - 1, 1);
+
+  on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: appSeat } } : null } });
+  on.click({ target: { closest: sel => sel === '[data-do]' ? { dataset: { do: 'stop' } } : null } });
+  dialogs.at(-1).submit('stop');
+  await waitFor(() => writes.some(([method, path]) => method === 'POST' && path === '/sessions/ses_seat_app/interrupt'));
+  assert.ok(!writes.some(([, path]) => path.includes('/agents/fe/')));
+
+  tickets = tickets.map(t => t.id === 'tkt_seat_app' ? { ...t, state: 'done' }
+    : t.id === 'tkt_seat_docs' ? { ...t, hops: [...t.hops, { stage: 'test', agent: 'pt', session_id: 'ses_docs_pt', state: 'running', started: new Date().toISOString() }] }
+      : t.id === 'tkt_seat_next' ? { ...t, state: 'done' } : t);
+  intervalFns[0]();
+  await waitFor(() => !boardCard(appSeat).length && boardCard(docsSeat).includes('pt'));
+  assert.ok(boardCard('fe-agent').includes('tkt_named_fe'));
 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HUMAN, HUMAN_NAME, active, curve, jobOf, layout, lines, mainRole, moves, needs, parseInboxItem, stations } from '../public/controller-map.js';
+import { HUMAN, HUMAN_NAME, active, curve, jobOf, layout, lines, mainRole, moves, needs, parseInboxItem, stations, ticketSeats } from '../public/controller-map.js';
 import { sample } from '../public/controller-sample.js';
 
 const now = Date.parse('2026-12-27T12:00:00Z');
@@ -39,6 +39,36 @@ test('working and blocked are kept apart, so an agent can be both', () => {
 test('the sample has an agent working, one blocked and one that is both', () => {
   const kinds = stations(data, now).map(s => `${s.working}/${s.blocked}`);
   for (const kind of ['true/false', 'false/true', 'true/true']) assert.ok(kinds.includes(kind), kind);
+});
+
+test('ticket seats are distinct per project and session, without aliasing named agents', () => {
+  const agents = [{ agent: 'fe-agent', roles: [{ role: 'fe', enabled: true }], model: 'anthropic/claude', lane_up: true }];
+  const tickets = [
+    { id: 'tkt_api', workspace: 'api', request: 'Fix API', state: 'open', hops: [{ stage: 'build', agent: 'fe', state: 'running', session_id: 'sid-api', model: 'openai/test', started: now }] },
+    { id: 'tkt_web', workspace: 'web', request: 'Fix web', state: 'open', hops: [{ stage: 'test', agent: 'fe', state: 'running', session_id: 'sid-web', model: 'openai/test', started: now }] },
+    { id: 'tkt_ended', workspace: 'old', state: 'open', hops: [{ stage: 'build', agent: 'pe', state: 'done', session_id: 'sid-ended' }] },
+    { id: 'tkt_done', workspace: 'done', state: 'done', hops: [{ stage: 'build', agent: 'be', state: 'running', session_id: 'sid-done' }] },
+    { id: 'tkt_cancelled', workspace: 'cancelled', state: 'cancelled', hops: [{ stage: 'build', agent: 'pm', state: 'running', session_id: 'sid-cancelled' }] },
+    { id: 'tkt_next', workspace: 'next', state: 'open', hops: [{ stage: 'build', agent: 'fe', state: 'running', session_id: 'sid-old' }, { stage: 'test', agent: 'pt', state: 'running', session_id: 'sid-next' }] },
+    { id: 'tkt_named', workspace: 'named', state: 'open', hops: [{ stage: 'build', agent: 'fe-agent', state: 'running', session_id: 'sid-named' }] },
+  ];
+  const seats = ticketSeats(tickets, agents);
+  assert.deepEqual(seats.map(s => [s.name, s.workspace, s.stage, s.ticket, s.session]), [
+    ['fe', 'api', 'build', 'tkt_api', 'sid-api'],
+    ['fe', 'web', 'test', 'tkt_web', 'sid-web'],
+    ['pt', 'next', 'test', 'tkt_next', 'sid-next'],
+  ]);
+  assert.ok(seats.every(s => s.working && s.state === 'working' && !s.blocked));
+  assert.equal(ticketSeats([{ id: 'tkt_named_seat', state: 'open', hops: [{ agent: 'fe-agent', state: 'running' }] }], agents).length, 0);
+  const mapped = stations({ agents, tickets, context: [{ agent: 'fe-agent', session_id: 'named-session', idle: true, last_at: now }] }, now);
+  assert.equal(mapped.find(s => s.id === 'fe-agent').session, 'named-session');
+  assert.ok(!mapped.find(s => s.id === 'fe-agent').seat);
+  assert.equal(mapped.filter(s => s.seat).length, 3);
+});
+
+test('sample data has two projects being worked by the same ticket seat', () => {
+  const seats = stations(data, now).filter(s => s.seat && s.name === 'fe');
+  assert.deepEqual(seats.map(s => [s.workspace, s.ticket]).sort(), [['sample-api', 'tkt_sample1'], ['sample-web', 'tkt_sample5']]);
 });
 
 test('ticket stages and messages both become moves, newest first', () => {

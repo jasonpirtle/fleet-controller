@@ -3,7 +3,7 @@ export function sample(now = Date.now()) {
   const at = min => new Date(now - min * 60_000).toISOString();
   const agent = (name, role, model, lane, extra = {}) => ({ agent: name, roles: [{ role, enabled: true }], model, lane, lane_up: true, avatar: null, ...extra });
   const ctx = (name, tokens, idle, min, lane) => ({ agent: name, scope: null, lane, session_id: `sample:${name}`, tokens, limit: 150_000, over: tokens > 150_000, idle, last_at: at(min), last_ticket: null, previous: null });
-  const hop = (stage, name, min, state = 'done') => ({ stage, agent: name, state, started: at(min) });
+  const hop = (stage, name, min, state = 'done', extra = {}) => ({ stage, agent: name, state, started: at(min), ...extra });
   const msg = (id, sender, recipient, topic, min, state = 'acked', needs = ['review'], extra = {}) => ({ msg_id: id, sender, recipient, topic, created_at: at(min), state, needs, ...extra });
   const mail = (id, min, text) => ({ id, sessionID: 'ses_human-supervisor_inbox_home', time: { created: now - min * 60_000 }, type: 'user', delivery: 'queue', payload: { text } });
   return {
@@ -73,10 +73,11 @@ export function sample(now = Date.now()) {
     sessionErrors: {},
     permissions: [{ id: 'per_1', driver: 'claude', sessionId: 'sample:anvil', title: 'anvil wants to run: npm install' }],
     tickets: [
-      { id: 'tkt_sample1', request: 'Keep a clear request when an agent is busy', from: 'human-supervisor', state: 'open', stage: 'test', hops: [hop('route', 'opencode-pm', 64), hop('build', 'anvil', 51), hop('test', 'opencode', 6, 'running')] },
+      { id: 'tkt_sample1', workspace: 'sample-api', request: 'Keep a clear request when an agent is busy', from: 'human-supervisor', state: 'open', stage: 'build', hops: [hop('route', 'opencode-pm', 64), hop('build', 'anvil', 51), hop('build', 'fe', 6, 'running', { session_id: 'sample:seat:fe:api', model: 'openai/gpt-6.2-sol' })] },
       { id: 'tkt_sample2', request: 'Show tokens used on the Agents page', from: 'human-supervisor', state: 'blocked', stage: 'build', error: 'wire needs a decision: 7 days or 30 days of usage?', hops: [hop('route', 'opencode-pm', 120), hop('build', 'wire', 40, 'failed')] },
       { id: 'tkt_sample3', request: 'Time limits for test runs', from: 'opencode-pm', state: 'done', stage: 'done', hops: [hop('build', 'devops-engineer', 200), hop('test', 'agy', 130), hop('decide', 'po-agent', 88)] },
       { id: 'tkt_sample4', request: 'Retry a lost message once', from: 'human-supervisor', state: 'blocked', stage: 'build', error: 'forge needs a decision: retry at once, or after a minute?', hops: [hop('route', 'opencode-pm', 75), hop('build', 'forge', 45, 'failed')] },
+      { id: 'tkt_sample5', workspace: 'sample-web', request: 'Build the accessible demo page', from: 'human-supervisor', state: 'open', stage: 'test', hops: [hop('route', 'opencode-pm', 40), hop('test', 'fe', 3, 'running', { session_id: 'sample:seat:fe:web', model: 'openai/gpt-6.2-sol' })] },
     ],
     handshakes: [
       msg('m1', 'opencode', 'anvil', 'Test 4 fails on a restart: can you look?', 3, 'sent', ['input']),
