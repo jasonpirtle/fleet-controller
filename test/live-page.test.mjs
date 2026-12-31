@@ -102,7 +102,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
     const el = {
       dataset: {}, style: {}, innerHTML: '', textContent: '', scrollTop: 0, returnValue: '',
       classList: { add() {}, remove() {}, toggle() {} },
-      contains: () => false, querySelector: () => null, querySelectorAll: () => [], setAttribute() {}, scrollIntoView() {},
+      contains: () => false, querySelector: () => null, querySelectorAll: () => [], _attrs: {}, setAttribute(name, value) { this._attrs[name] = value; }, getAttribute(name) { return this._attrs[name] ?? null; }, scrollIntoView() {},
       addEventListener(type, fn) { (el._listeners[type] ||= []).push(fn); },
       showModal() {}, remove() {}, focus() {},
       getBoundingClientRect: () => ({ width: 1000, height: 600 }),
@@ -124,7 +124,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
       addEventListener: (type, f) => { on[type] = f; }, createElement: element, body: { append: d => dialogs.push(d) },
     },
     CSS: { escape: s => String(s).replace(/[^\w-]/g, '\\$&') },
-    location: { search: '', hash: '' }, history: { replaceState() {} }, localStorage: { getItem: () => null, setItem() {} },
+  location: { search: '', hash: '#activity', href: 'http://localhost/#activity', assigned: '', assign(url) { this.assigned = url; } }, history: { replaceState() {} }, localStorage: { getItem: () => null, setItem() {} },
     matchMedia: q => ({ matches: q.includes('reduced-motion') }), addEventListener() {},
     setInterval: (fn, ms) => { const id = realSetInterval(fn, ms); intervals.push(id); return id; },
     fetch: (url, init = {}) => realFetch(String(url).startsWith('/') ? base + url : url, String(url).startsWith('/') ? { ...init, headers: { ...init.headers, origin: base } } : init),
@@ -132,6 +132,12 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   for (const [name, value] of Object.entries(fakes)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
 
   await import('../public/controller.js');
+  assert.equal(get('test-mode').getAttribute('aria-checked'), 'false');
+  assert.equal(get('test-banner').hidden, true);
+  on.click({ target: { closest: sel => sel === '#open-palette' ? {} : null } });
+  assert.ok(get('palette-list').innerHTML.includes('Turn on Test mode'));
+  on.click({ target: { closest: sel => sel === '#test-mode' ? {} : null } });
+  assert.equal(fakes.location.assigned, '/?sample=#activity');
   assert.ok(reads.includes('/agents/human-supervisor/inbox'));
   assert.equal(intervals.length, 1);
   assert.equal(fakes.document.title, '(3) Fleet Controller');
@@ -143,6 +149,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.equal(get('triage').innerHTML.split('Ship exact SHA?').length - 1, 2);
 
   // Board, Topology, and Activity all draw cleanly on normal-mode data.
+  on.keydown({ key: '1', target: {}, preventDefault() {} });
   assert.ok(get('board').innerHTML.includes('data-agent="anvil"'));
   on.keydown({ key: '2', target: {}, preventDefault() {} });
   assert.ok(get('topo').innerHTML.includes('<svg viewBox='));

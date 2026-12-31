@@ -4,7 +4,7 @@ import { ask } from './controller-dialog.js';
 import { COLUMNS, HEALTH, HUMAN, HUMAN_NAME, SIZE, active, ago, compact, curve, fixHint, incidents, layout, lines, moves, needs, parseInboxItem, stations, until } from './controller-map.js';
 
 const $ = id => document.getElementById(id);
-const SAMPLE = new URLSearchParams(location.search).has('sample');
+let SAMPLE = new URLSearchParams(location.search).has('sample');
 const DAY_MS = 24 * 3600_000;
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const VIEWS = ['board', 'topology', 'activity'];
@@ -398,6 +398,10 @@ function draw() {
   for (const t of document.querySelectorAll('.tab')) { t.classList.toggle('active', t.dataset.view === page); t.setAttribute('aria-pressed', t.dataset.view === page); }
   for (const v of VIEWS) $(`view-${v}`).classList.toggle('active', v === page);
   if ($('ro-badge')) $('ro-badge').hidden = !(controllerMeta.readOnly && !SAMPLE);
+  $('test-mode').setAttribute('aria-checked', String(SAMPLE));
+  $('test-mode').textContent = `Test mode: ${SAMPLE ? 'On' : 'Off'}`;
+  $('test-banner').textContent = 'TEST MODE — Made-up agents only. Nothing is sent or read from fleet-api.';
+  $('test-banner').hidden = !SAMPLE;
   drawQuotaStrip(d);
   drawTriage(d, now); drawInspector(d, now);
   if (page === 'board') drawBoard(now); else if (page === 'topology') drawTopology(); else drawActivity(d, now);
@@ -664,7 +668,7 @@ async function refresh() {
     const { sample } = await import('./controller-sample.js');
     if (seq !== refreshSeq) return;
     if (!data.agents) data = sample();
-    $('connection').textContent = 'Sample data, nothing is sent';
+    $('connection').textContent = 'Sample data';
   } else {
     if (!bootDone) {
       bootDone = true;
@@ -953,11 +957,18 @@ function search() {
     ...view.all.map(a => ({ label: a.name, hint: [a.job, condition(a)?.text].filter(Boolean).join(' · '), run: () => pick(a.id) })),
     ...(s ? ACTIONS.map(a => ({ label: `${a.id === 'bench' && !s.on ? 'Unbench' : a.label} ${s.name}`, hint: a.k, run: () => act(a.id) })) : []),
     { label: 'New ticket', hint: 'T', run: newTicket },
+    { label: `${SAMPLE ? 'Turn off' : 'Turn on'} Test mode`, hint: 'Test mode', run: toggleTestMode },
     ...VIEWS.map((v, i) => ({ label: `Go to ${v}`, hint: String(i + 1), run: () => show(v) })),
   ].filter(e => !q || `${e.label} ${e.hint}`.toLowerCase().includes(q)).slice(0, 40);
   at = Math.max(0, Math.min(at, found.length - 1));
   $('palette-list').innerHTML = found.map((e, i) => `<button type="button" class="pal-row" tabindex="-1" data-row="${i}" aria-selected="${i === at}"><span>${h(e.label)}</span>${e.hint ? `<kbd>${h(e.hint)}</kbd>` : ''}</button>`).join('') || '<p class="lane-empty">No match.</p>';
   $('palette-list').querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+}
+function toggleTestMode() {
+  const url = new URL(location.href);
+  if (SAMPLE) url.searchParams.delete('sample');
+  else url.searchParams.set('sample', '');
+  location.assign(`${url.pathname}${url.search}${url.hash}`);
 }
 function openPalette() { $('palette-input').value = ''; at = 0; $('palette').showModal(); search(); }
 function choose(i) { const e = found[i]; $('palette').close(); e?.run(); }
@@ -981,6 +992,7 @@ document.addEventListener('click', e => {
   if (tab) return show(tab.dataset.view);
   if (on('#new-ticket')) return newTicket();
   if (on('#open-palette')) return openPalette();
+  if (on('#test-mode')) return toggleTestMode();
   if (on('#simulate')) return pulse(view.links[Math.floor(Math.random() * view.links.length)]);
   if (!agent) return;
   pick(agent.dataset.agent);
