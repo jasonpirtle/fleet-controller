@@ -6,9 +6,11 @@
   <title>Fleet Controller</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/controller.css">
+  <link rel="stylesheet" href="/controller-replay.css">
   <script type="module" src="/controller.js"></script>
 </head>
 <body>
+  <section class="replay" id="replay" role="dialog" aria-label="Replay a ticket" hidden></section>
   <div class="app">
     <header class="topbar">
       <div class="brand">
@@ -41,7 +43,7 @@
         </section>
         <section class="view" id="view-topology" aria-label="Topology">
           <div class="topo-wrap">
-            <div class="subbar topology-subbar"><div id="topo-agent-filters"></div><div class="chip-row" id="topo-chips"></div><span class="sub-note">Right-click an agent for quick actions</span></div>
+            <div class="subbar topology-subbar"><div id="topo-agent-filters"></div><div class="chip-row" id="topo-chips"></div><button type="button" class="chip primary" id="open-replay">▶ Replay a ticket</button><span class="sub-note">Right-click an agent for quick actions</span></div>
             <div class="topo-canvas" id="topo" tabindex="0" aria-label="Scrollable topology map"></div>
           </div>
         </section>

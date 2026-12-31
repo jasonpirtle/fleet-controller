@@ -18,6 +18,8 @@ const FILES = new Map([
   ['/controller-dialog.js', ['controller-dialog.js', JS]],
   ['/controller-md.js', ['controller-md.js', JS]],
   ['/controller-map.js', ['controller-map.js', JS]],
+  ['/controller-replay.js', ['controller-replay.js', JS]],
+  ['/controller-replay.css', ['controller-replay.css', CSS]],
   ['/controller-sample.js', ['controller-sample.js', JS]],
   ['/controller.css', ['controller.css', CSS]],
 ]);
@@ -51,6 +53,7 @@ const route = (method, page, fleet, fields = null, check = null) => ({ method, p
 const onlyModel = ({ set }) => (set && typeof set === 'object' && Object.keys(set).join() === 'model' && typeof set.model === 'string' ? null : 'only the model can be set');
 const READS = [
   route('GET', '/api/launches/:n', '/launches/$1'),
+  route('GET', '/api/work-log/:n', '/work-log?item=$1&limit=1000'),
   route('GET', '/api/agents/:n/profile', '/agents/$1/profile'),
   route('GET', '/api/agents/:n/inbox', '/agents/$1/inbox'),
   route('GET', '/api/sessions/:n/messages', '/sessions/$1/messages?limit=50&order=desc'),

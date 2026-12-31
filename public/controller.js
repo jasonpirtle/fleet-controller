@@ -2,6 +2,7 @@ import { SOURCES, connectionText, h, load } from './controller-api.js';
 import * as A from './controller-actions.js';
 import { createAssistant } from './controller-assistant.js';
 import { ask } from './controller-dialog.js';
+import { createReplay } from './controller-replay.js';
 import { COLUMNS, HEALTH, HUMAN, HUMAN_NAME, SIZE, STAGE_COLORS, active, ago, circleCurve, circleLayout, compact, fixHint, incidents, lines, moves, needs, parseInboxItem, stations, until } from './controller-map.js';
 
 const $ = id => document.getElementById(id);
@@ -1280,3 +1281,10 @@ addEventListener('resize', () => { if (view) { draw(); assistant.render(); } });
 
 await refresh();
 if (!SAMPLE) setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+
+// Built the first time it is opened.
+let replay = null;
+const openReplay = id => (replay ||= createReplay({ root: $('replay'), app: document.querySelector('.app'), sample: SAMPLE })).open(id);
+$('open-replay').onclick = () => openReplay();
+const wantReplay = new URLSearchParams(location.search).get('replay');
+if (wantReplay !== null) openReplay(wantReplay || null);
