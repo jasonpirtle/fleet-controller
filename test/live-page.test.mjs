@@ -42,7 +42,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   const writes = [];
   let tickets = [
     { id: 'tkt_seat_app', workspace: 'app', request: 'Fix <img src=x onerror=alert(1)>', state: 'open', stage: 'build', hops: [{ stage: 'build', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_app', state: 'running', started: new Date().toISOString() }] },
-    { id: 'tkt_seat_docs', workspace: 'docs', request: 'Document the API', state: 'open', stage: 'test', hops: [{ stage: 'test', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_docs', state: 'running', started: new Date().toISOString() }] },
+    { id: 'tkt_seat_docs', workspace: 'documentation-reference-architecture', request: 'Document the API', state: 'open', stage: 'test', hops: [{ stage: 'test', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_docs', state: 'running', started: new Date().toISOString() }] },
     { id: 'tkt_seat_next', workspace: 'next', request: 'Continue at test', state: 'open', stage: 'test', hops: [{ stage: 'build', agent: 'fe', session_id: 'ses_seat_old', state: 'done' }, { stage: 'test', agent: 'pt', session_id: 'ses_seat_pt', state: 'running', started: new Date().toISOString() }] },
     { id: 'tkt_seat_ended', workspace: 'ended', request: 'Finished hop', state: 'open', hops: [{ stage: 'build', agent: 'pe', session_id: 'ses_seat_ended', state: 'done' }] },
     { id: 'tkt_seat_done', workspace: 'done', request: 'Done ticket', state: 'done', hops: [{ stage: 'build', agent: 'be', session_id: 'ses_seat_done', state: 'running' }] },
@@ -166,10 +166,16 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   // Board, Topology, and Activity all draw cleanly on normal-mode data.
   on.keydown({ key: '1', target: {}, preventDefault() {} });
   const boardCard = id => get('board').innerHTML.split('<article ').find(x => x.includes(`data-agent="${id}"`)) || '';
-  const appSeat = 'seat:app:tkt_seat_app', docsSeat = 'seat:docs:tkt_seat_docs', nextSeat = 'seat:next:tkt_seat_next';
+  const topologyNode = id => {
+    const html = get('topo').innerHTML, at = html.indexOf(`data-agent="${id}"`);
+    const start = html.lastIndexOf('<g class="t-node', at), end = html.indexOf('</g>', at);
+    return start < 0 || end < 0 ? '' : html.slice(start, end + 4);
+  };
+  const longWorkspace = 'documentation-reference-architecture';
+  const appSeat = 'seat:app:tkt_seat_app', docsSeat = `seat:${encodeURIComponent(longWorkspace)}:tkt_seat_docs`, nextSeat = 'seat:next:tkt_seat_next';
   assert.ok(get('board').innerHTML.includes('data-agent="anvil"'));
   for (const [seat, workspace, stage, ticket] of [
-    [appSeat, 'app', 'build', 'tkt_seat_app'], [docsSeat, 'docs', 'test', 'tkt_seat_docs'], [nextSeat, 'next', 'test', 'tkt_seat_next'],
+    [appSeat, 'app', 'build', 'tkt_seat_app'], [docsSeat, longWorkspace, 'test', 'tkt_seat_docs'], [nextSeat, 'next', 'test', 'tkt_seat_next'],
   ]) {
     const html = boardCard(seat);
     assert.ok(html.includes('class="card') && html.includes('is-working'));
@@ -184,7 +190,15 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.match(get('tally').textContent, /^5 working/);
   on.keydown({ key: '2', target: {}, preventDefault() {} });
   assert.ok(get('topo').innerHTML.includes('<svg viewBox='));
-  for (const seat of [appSeat, docsSeat, nextSeat]) assert.ok(get('topo').innerHTML.includes(`data-agent="${seat}"`));
+  for (const [seat, workspace] of [[appSeat, 'app'], [docsSeat, longWorkspace], [nextSeat, 'next']]) {
+    const html = topologyNode(seat);
+    assert.ok(html.includes(`data-agent="${seat}"`));
+    const visibleWorkspace = workspace.length > 23 ? `${workspace.slice(0, 22)}…` : workspace;
+    assert.ok(html.includes('class="t-project"') && html.includes(`>${visibleWorkspace}</text>`));
+    assert.ok(html.includes(`, ${workspace},`), 'full project remains in the accessible label');
+    assert.ok(html.includes(`<title>`) && html.includes(` — ${workspace} ·`), 'full project remains in the title');
+  }
+  assert.notEqual(topologyNode(appSeat), topologyNode(docsSeat));
   assert.ok(get('topo').innerHTML.includes('tkt_seat_app'));
   on.keydown({ key: 'k', ctrlKey: true, target: {}, preventDefault() {} });
   assert.ok(get('palette-list').innerHTML.includes('fe — app · tkt_seat_app'));

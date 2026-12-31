@@ -285,13 +285,15 @@ function drawTopology() {
     ${L.nodes.map(n => {
       const x = n.x - SIZE.w / 2, y = n.y - SIZE.h / 2, you = n.state === 'you', c = you ? null : condition(n);
       const cls = `t-node${near.has(n.id) || c || n.working ? '' : ' dim'}${n.id === selected ? ' selected' : ''}${c?.tone === 'crit' ? ' crit' : ''}${n.working ? ' working' : ''}${n.blocked ? ' blocked' : ''}`;
-      const name = n.name.length > 18 ? `${n.name.slice(0, 17)}…` : n.name;
-      const job = !you && n.job ? (n.job.length > 22 ? `${n.job.slice(0, 21)}…` : n.job) : null;
+      const shorten = (text, max) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
+      const name = shorten(n.name, 18);
+      const job = !you && !n.seat && n.job ? shorten(n.job, 22) : null;
+      const project = n.seat ? shorten(n.workspace, 23) : null;
       const box = (kind, gap) => `<rect class="${kind}" x="${x - gap}" y="${y - gap}" width="${SIZE.w + gap * 2}" height="${SIZE.h + gap * 2}" rx="${11 + gap}"/>`;
       // Working with something wrong takes two lines: both words and the percentage do not fit on one.
       const ctxLbl = n.tokensKnown === false || n.tokens === null ? 'unknown' : `${used(n)}%`;
       const says = you ? ['Requests, answers'] : [...(n.working && c ? ['Working'] : []), `${c?.text || running(n)} · ${ctxLbl}`];
-      const top = job ? (says.length > 1 ? n.y - 18 : n.y - 14) : (says.length > 1 ? n.y - 13 : n.y - 6);
+      const top = n.seat ? n.y - 17 : job ? (says.length > 1 ? n.y - 18 : n.y - 14) : (says.length > 1 ? n.y - 13 : n.y - 6);
       const jobY = says.length > 1 ? n.y - 2 : n.y + 3;
       const subY = i => (job ? (says.length > 1 ? n.y + 14 + i * 14 : n.y + 21) : (says.length > 1 ? n.y + 5 + i * 15 : n.y + 15));
       const tipDetail = n.seat ? `${n.workspace} · ${n.stage} · ${n.ticket}: ${n.request}` : n.issue?.text || n.nowDoing?.label || `${spoken(n)}, ${ctxLbl}`;
@@ -299,7 +301,7 @@ function drawTopology() {
       return `<g class="${cls}" ${you ? '' : `role="button" tabindex="0" data-agent="${h(n.id)}" data-focus="node-${h(n.id)}"`} aria-label="${h(you ? n.name : nodeLabel)}"><title>${h(you ? n.name : `${labelOf(n.id)} — ${tipDetail}`)}</title>${box('t-box', 0)}${n.id === selected ? box('t-ring', 4.5) : ''}${you ? '' : box('t-focus', 9)}
         ${n.blocked ? `<rect class="t-bar" x="${x + 3}" y="${y + 9}" width="4.5" height="${SIZE.h - 18}" rx="2"/><g transform="translate(${x + 10} ${top - 12})">${STOP_SIGN}</g>`
           : `<circle cx="${x + 16}" cy="${top - 5}" r="4" fill="${you ? '#eef1f6' : c ? (c.tone === 'crit' ? '#ef4444' : '#f59e0b') : n.working ? '#38bdf8' : '#22c55e'}"/>`}
-        <text class="t-name" x="${x + 27}" y="${top}">${h(name)}</text>${job ? `<text class="t-job" x="${x + 14}" y="${jobY}">${h(job)}</text>` : ''}${says.map((t, i) => `<text class="t-sub" x="${x + 14}" y="${subY(i)}">${h(t)}</text>`).join('')}</g>`;
+        <text class="t-name" x="${x + 27}" y="${top}">${h(name)}</text>${project ? `<text class="t-project" x="${x + 14}" y="${n.y - 1}">${h(project)}</text>` : job ? `<text class="t-job" x="${x + 14}" y="${jobY}">${h(job)}</text>` : ''}${says.map((t, i) => `<text class="t-sub" x="${x + 14}" y="${subY(i)}">${h(t)}</text>`).join('')}</g>`;
     }).join('')}</svg>`);
 }
 
