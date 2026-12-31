@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HUMAN, HUMAN_NAME, SIZE, active, curve, jobOf, layout, lines, mainRole, moves, needs, parseInboxItem, stations, ticketSeats } from '../public/controller-map.js';
+import { HUMAN, HUMAN_NAME, SIZE, STAGE_COLORS, active, circleCurve, circleLayout, curve, jobOf, layout, lines, mainRole, moves, needs, parseInboxItem, stations, ticketSeats } from '../public/controller-map.js';
 import { sample } from '../public/controller-sample.js';
 
 const now = Date.parse('2026-12-27T12:00:00Z');
@@ -246,6 +246,42 @@ test('topology keeps drawn box dimensions with 1, 13, and 31 stations', () => {
     assert.ok(L.height >= 300);
     assert.deepEqual([SIZE.w, SIZE.h], [185, 82]);
   }
+});
+
+test('circle topology handles zero, one, two, and six stable ticket branches plus 31 idle agents', () => {
+  const mkTicket = i => ({
+    id: `tkt_circle_${i}`, workspace: `project-${i}`, request: `Work item ${i}`, stage: 'build', state: 'open',
+    hops: [{ agent: 'pm', started: now - (100 - i) * 1000 }, { agent: 'fe', started: now - (90 - i) * 1000 }],
+  });
+  const mkSeats = tickets => tickets.flatMap(t => ['pm', 'fe'].map((name, i) => ({
+    id: `seat:${t.workspace}:${t.id}${i ? '' : ':pm'}`, name, workspace: t.workspace, ticket: t.id, stage: i ? 'build' : 'plan',
+    column: i ? 'build' : 'plan', seat: true, working: i === 1, state: i ? 'working' : 'done', job: `${name} job`,
+  })));
+  const idle = Array.from({ length: 31 }, (_, i) => ({ id: `idle-${i}`, name: `idle-${i}`, column: 'support', job: 'helper', state: 'idle', working: false }));
+  const empty = circleLayout(idle, [], [], { minWidth: 1060 });
+  assert.equal(empty.branches.length, 0);
+  assert.ok(empty.nodes.some(n => n.id === HUMAN));
+  assert.equal(empty.idleCount, 31);
+  for (const count of [1, 2, 6]) {
+    const tickets = Array.from({ length: count }, (_, i) => mkTicket(i));
+    const L = circleLayout([...mkSeats(tickets), ...idle], tickets, [], { minWidth: 1060 });
+    assert.equal(L.branches.length, count);
+    assert.ok(L.width <= 1440, `${count} ticket branches fit desktop width`);
+    assert.equal(L.nodes.filter(n => n.seat).every(n => n.radius === L.circleR), true);
+    for (let i = 0; i < L.nodes.length; i += 1) for (let j = i + 1; j < L.nodes.length; j += 1) {
+      const a = L.nodes[i], b = L.nodes[j];
+      assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= (a.radius || L.circleR) + (b.radius || L.circleR), `${a.id} overlaps ${b.id}`);
+    }
+  }
+  const two = [mkTicket(0), mkTicket(1)], extended = [...two, mkTicket(2)];
+  const before = circleLayout(mkSeats(two), two);
+  const after = circleLayout(mkSeats(extended), extended);
+  for (const node of before.nodes.filter(n => n.seat)) {
+    const again = after.nodes.find(n => n.id === node.id);
+    assert.deepEqual([again.x, again.y], [node.x, node.y]);
+  }
+  assert.equal(STAGE_COLORS.plan, '#7c3aed');
+  assert.notEqual(circleCurve({ x: 1, y: 1, radius: 20 }, { x: 200, y: 100, radius: 20 }), circleCurve({ x: 200, y: 100, radius: 20 }, { x: 1, y: 1, radius: 20 }, true));
 });
 
 test('the person is not also an agent, and unknown usage is not zero', () => {

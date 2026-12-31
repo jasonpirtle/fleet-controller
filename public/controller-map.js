@@ -714,6 +714,7 @@ export function active(list, links, now) {
 }
 
 export const SIZE = { width: 1060, w: 185, h: 82, top: 40, row: 102 };
+export const STAGE_COLORS = { plan: '#7c3aed', build: '#0369a1', test: '#15803d', accept: '#be185d', support: '#475569' };
 /** Fixed places for a set of stations. The person sits above Plan, where requests start. */
 export function layout(list, { person = true, minWidth = SIZE.width, minHeight = 0 } = {}) {
   const cols = COLUMNS.map(c => ({ ...c, items: list.filter(s => s.column === c.id) }));
@@ -730,6 +731,118 @@ export function layout(list, { person = true, minWidth = SIZE.width, minHeight =
     c.items.forEach((s, j) => nodes.push({ ...s, x: c.x, y: SIZE.top + free * (j + 0.5) }));
   });
   return { nodes, columns: used.map(({ id, name, x }) => ({ id, name, x })), width, height };
+}
+
+/** Stable, branch-first circle positions for Topology. */
+export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.width, minHeight = 0 } = {}) {
+  const branchStep = 132, nodeStep = 142, branchX = 290, firstY = 95, circleR = 25;
+  const byId = new Map(list.map(s => [s.id, s]));
+  const ticketRows = (tickets || []).map(t => {
+    const hops = t.hops || [];
+    const firstAt = ms(hops[0]?.started || 0);
+    const ids = [HUMAN];
+    const route = new Map([[HUMAN, HUMAN]]);
+    const rowNodes = new Map();
+    const participants = new Set();
+    const addAgent = agent => {
+      const seat = list.find(s => s.seat && s.ticket === String(t.id) && s.name === agent);
+      const named = list.find(s => !s.seat && s.id === agent);
+      if (seat) {
+        route.set(agent, seat.id);
+        route.set(seat.id, seat.id);
+        rowNodes.set(seat.id, seat);
+        if (!ids.includes(seat.id)) ids.push(seat.id);
+      } else if (named) {
+        const id = `ticket-agent:${encodeURIComponent(t.id)}:${encodeURIComponent(named.id)}`;
+        route.set(agent, id);
+        route.set(named.id, id);
+        participants.add(named.id);
+        rowNodes.set(id, { ...named, id, agentId: named.id, ticketBranchAgent: true, workspace: t.workspace || 'Unknown project', ticket: String(t.id), stage: t.stage || 'unknown stage', request: firstLine(t.request) });
+        if (!ids.includes(id)) ids.push(id);
+      }
+    };
+    if (t.from && t.from !== HUMAN) addAgent(t.from);
+    for (const hop of hops) {
+      addAgent(hop.agent);
+    }
+    return { ticket: t, ids: ids.filter(id => id === HUMAN || rowNodes.has(id)), rowNodes, route, participants, firstAt };
+  }).filter(row => row.ids.length > 1 && (['open', 'blocked'].includes(row.ticket.state) || list.some(s => s.seat && s.ticket === String(row.ticket.id))))
+    .sort((a, b) => a.firstAt - b.firstAt || String(a.ticket.id).localeCompare(String(b.ticket.id)));
+
+  const width = Math.max(SIZE.width, Math.round(minWidth || 0), branchX + Math.max(1, ...ticketRows.map(r => r.ids.length - 1)) * nodeStep + 100);
+  const branchBottom = firstY + Math.max(0, ticketRows.length - 1) * branchStep;
+  const centerY = ticketRows.length ? (firstY + branchBottom) / 2 : 115;
+  const nodes = [{ id: HUMAN, name: HUMAN_NAME, state: 'you', x: 105, y: centerY, radius: 39, human: true }];
+  const placed = new Set([HUMAN]);
+  const ticketParticipants = new Set();
+  const routes = new Map();
+  const branches = ticketRows.map((row, i) => {
+    const y = firstY + i * branchStep;
+    row.ids.slice(1).forEach((id, j) => {
+      if (placed.has(id)) return;
+      const station = row.rowNodes.get(id) || byId.get(id);
+      if (!station) return;
+      placed.add(id);
+      nodes.push({ ...station, x: branchX + j * nodeStep, y, radius: circleR, branch: String(row.ticket.id) });
+    });
+    row.participants.forEach(id => ticketParticipants.add(id));
+    routes.set(String(row.ticket.id), row.route);
+    return { ticket: row.ticket, ids: row.ids, y, firstAt: row.firstAt };
+  });
+
+  const alias = new Map();
+  for (const route of routes.values()) for (const [agent, id] of route) if (agent !== HUMAN && !alias.has(agent)) alias.set(agent, id);
+  const messageLinks = (links || []).filter(l => l.kind === 'message' && (byId.has(l.from) || alias.has(l.from)) && (byId.has(l.to) || alias.has(l.to)));
+  const connectedIds = new Set(messageLinks.flatMap(l => [l.from, l.to]));
+  const activeIds = list.filter(s => s.working && !s.seat && !placed.has(s.id) && !ticketParticipants.has(s.id)).map(s => s.id);
+  const conversationIds = [...connectedIds].map(id => alias.get(id) || id).filter(id => !placed.has(id) && (byId.has(id) || ticketRows.some(r => r.rowNodes.has(id))));
+  const activeStartY = firstY + ticketRows.length * branchStep + 82;
+  const activeRow = [...new Set([...conversationIds, ...activeIds])].sort();
+  activeRow.forEach((id, i) => {
+    const station = byId.get(id) || ticketRows.map(r => r.rowNodes.get(id)).find(Boolean);
+    if (!station) return;
+    placed.add(id);
+    nodes.push({ ...station, x: 250 + i * nodeStep, y: activeStartY, radius: circleR, conversation: connectedIds.has(id) });
+  });
+  const idle = list.filter(s => !placed.has(s.id) && !ticketParticipants.has(s.id));
+  const idleY = activeStartY + (activeRow.length ? 112 : 90);
+  const idleCols = Math.max(1, Math.floor((width - 80) / 112));
+  idle.forEach((station, i) => nodes.push({
+    ...station, x: 55 + (i % idleCols) * 112, y: idleY + Math.floor(i / idleCols) * 112, radius: circleR, idle: true,
+  }));
+  const height = Math.max(300, Math.round(minHeight || 0), idleY + Math.max(1, Math.ceil(idle.length / idleCols)) * 112 + 36);
+  return { nodes, branches, routes, alias, width, height, idleCount: idle.length, idleY, activeY: activeStartY, activeCount: activeRow.length, circleR };
+}
+
+/** Curve between circle rims; sent-back work gets a distinct bow. */
+export function circleCurve(a, b, returning = false, others = [], width = SIZE.width, height = Infinity) {
+  const dx = b.x - a.x, dy = b.y - a.y, distance = Math.hypot(dx, dy) || 1;
+  const nx = -dy / distance, ny = dx / distance;
+  const bow = Math.min(90, distance * 0.13);
+  const scales = returning ? [1.1, -1.1, 1.8, -1.8, 2.5, -2.5] : [0, 0.45, -0.45, 1, -1, 1.8, -1.8];
+  const options = scales.map(scale => {
+    const cx = (a.x + b.x) / 2 + nx * bow * scale, cy = (a.y + b.y) / 2 + ny * bow * scale;
+    let score = 0;
+    for (let t = 0.08; t < 0.94; t += 0.08) {
+      const x = (1 - t) ** 2 * a.x + 2 * t * (1 - t) * cx + t * t * b.x;
+      const y = (1 - t) ** 2 * a.y + 2 * t * (1 - t) * cy + t * t * b.y;
+      if (x < 12 || x > width - 12 || y < 8 || y > height - 8) score += 5;
+      for (const o of others) {
+        if (o === a || o === b) continue;
+        if (Math.hypot(x - o.x, y - o.y) < (o.radius || 25) + 8) score += 5;
+        if (x > o.x - 68 && x < o.x + 68 && y > o.y + (o.radius || 25) + 4 && y < o.y + (o.radius || 25) + 40) score += 4;
+      }
+    }
+    return { cx, cy, score };
+  });
+  const { cx, cy } = options.reduce((best, option) => option.score < best.score ? option : best);
+  const rim = (p, radius) => {
+    const vx = cx - p.x, vy = cy - p.y, len = Math.hypot(vx, vy) || 1;
+    return [p.x + vx / len * (radius + 2), p.y + vy / len * (radius + 2)];
+  };
+  const [x1, y1] = rim(a, a.radius || 25), [x2, y2] = rim(b, b.radius || 25);
+  const n = v => Math.round(v * 10) / 10;
+  return `M${n(x1)} ${n(y1)}Q${n(cx)} ${n(cy)} ${n(x2)} ${n(y2)}`;
 }
 
 /** How much of a curve runs through stations it does not belong to (their edges included). */

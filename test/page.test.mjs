@@ -40,7 +40,7 @@ await import('../public/controller.js');
 const press = key => on.keydown({ key, target: {}, preventDefault() {} });
 const choose = agent => on.click({ target: { closest: sel => (sel === '[data-agent]' ? { dataset: { agent } } : null) } });
 const card = id => get('board').innerHTML.split('<article ').find(x => x.includes(`data-agent="${id}"`));
-const node = id => get('topo').innerHTML.split('<g class="t-node').find(x => x.includes(`data-agent="${id}"`));
+const node = id => topologyNode(id);
 const topologyNode = id => {
   const html = get('topo').innerHTML, at = html.indexOf(`data-agent="${id}"`);
   const start = html.lastIndexOf('<g class="t-node', at), end = html.indexOf('</g>', at);
@@ -58,7 +58,7 @@ test('a card and a node show working, blocked, or both, in words and in signs', 
     press(view);
     for (const [id, [working, blocked]] of Object.entries(want)) {
       const html = find(id);
-      assert.deepEqual(has(html, outline, '>Working', 'blocked', 'stop-sign', 'Blocked'), [working, working, blocked, blocked, blocked], `${id} in view ${view}`);
+      assert.deepEqual(has(html, outline, '>Working', 'blocked', view === '2' ? 't-alert-mark' : 'stop-sign', 'Blocked'), [working, working, blocked, view === '2' ? (blocked || id === 'agy') : blocked, blocked], `${id} in view ${view}`);
       assert.deepEqual(has(label(html), 'Working', 'Blocked'), [working, blocked], `${id} label in view ${view}`);
       // A dimmed outline would be as faint as the old one.
       if (working || blocked) assert.doesNotMatch(html.slice(0, 80), / dim/);
@@ -74,9 +74,9 @@ test('a card and a node show working, blocked, or both, in words and in signs', 
   press('2');
   for (const [workspace, ticket] of [['sample-api', 'tkt_sample1'], ['sample-web', 'tkt_sample5']]) {
     const id = `seat:${workspace}:${ticket}`, html = topologyNode(id);
-    assert.ok(html.includes('class="t-project"'));
-    assert.ok(html.includes(`>${workspace}</text>`));
-    assert.ok(html.includes(`aria-label="fe, frontend engineer, Working, ${workspace},`));
+    assert.ok(html.includes('class="t-circle-name"'));
+    assert.ok(html.includes(`aria-label="fe, frontend engineer, ${workspace}, ${ticket},`));
+    assert.ok(html.includes(ticket) && !html.includes(`>${ticket}</text>`));
   }
   assert.notEqual(topologyNode('seat:sample-api:tkt_sample1'), topologyNode('seat:sample-web:tkt_sample5'));
   press('1');
@@ -120,16 +120,20 @@ test('sample agent filters and project picker work in Board and Topology without
   topo.getBoundingClientRect = () => ({ width: 1200, height: 700 });
   press('2');
   assert.match(get('topo').innerHTML, /<svg viewBox="0 0 1100 \d+" id="topoSvg" width="1100" height="\d+"/);
+  assert.match(get('topo').innerHTML, /t-edge ticket/);
+  assert.match(get('topo').innerHTML, /t-edge ticket return dash/);
+  assert.match(get('topo-chips').innerHTML, /Simulate a hand-off/);
+  on.click({ target: { closest: sel => sel === '#simulate' ? {} : null } });
   topo.getBoundingClientRect = oldRect;
   topo.clientWidth = 1000;
   topo.clientHeight = 600;
-  assert.match(get('topo').innerHTML, /<rect class="t-box"[^>]*width="185" height="82"/);
+  assert.match(get('topo').innerHTML, /class="t-avatar-circle"[^>]*r="25"/);
   get('topo').scrollTop = 123;
   choose('anvil');
   assert.equal(get('topo').scrollTop, 123);
   chooseFilter('working');
   assert.equal(get('topo').scrollTop, 0);
-  assert.match(get('topo').innerHTML, /<rect class="t-box"[^>]*width="185" height="82"/);
+  assert.match(get('topo').innerHTML, /class="t-avatar-circle"[^>]*r="25"/);
   assert.match(get('topo-agent-filters').innerHTML, /class="chip active" id="topology-filter-working"/);
   press('1');
   assert.match(get('show-chips').innerHTML, /class="chip active" id="board-filter-working"/);
@@ -147,7 +151,7 @@ test('sample agent filters and project picker work in Board and Topology without
   assert.match(get('board').innerHTML, /No agents are on open tickets in sample-tools/);
   press('2');
   assert.match(get('topo-agent-filters').innerHTML, /class="chip active" id="topology-filter-project"/);
-  assert.match(get('topo').innerHTML, /No agents are on open tickets in sample-tools/);
+  assert.match(get('topo').innerHTML, /Idle · 0/);
   assert.equal(get('tally').textContent, tally);
   assert.equal(get('triage').innerHTML, triage);
   assert.equal(storage.get('fleet-controller-agent-filter'), 'project');
@@ -170,8 +174,8 @@ test('an agent that is both keeps every sign when selected, and its controls tre
   assert.deepEqual(has(get('insp-head').innerHTML, '>Working<', 'Blocked<', 'stop-sign'), [true, true, true]);
   assert.match(card('forge'), /class="card selected is-working is-blocked"/);
   press('2');
-  assert.deepEqual(has(node('forge'), ' selected working blocked', 't-ring', 't-focus', 't-bar'), [true, true, true, true]);
-  assert.equal(node('anvil').includes('t-ring'), false);
+  assert.deepEqual(has(node('forge'), ' selected working blocked', 't-selection-ring', 't-focus', 't-alert-mark'), [true, true, true, true]);
+  assert.equal(node('anvil').includes('t-selection-ring'), false);
   press('x');
   assert.match(dialogs.at(-1).innerHTML, /Stop forge\?/);
   press('m');
@@ -229,9 +233,9 @@ test('Needs Jay lists inbox items with sender, job, time, first real line, no do
 
   press('2');
   const topo = get('topo').innerHTML;
-  assert.ok(topo.includes('>Jay<') && topo.includes('aria-label="Jay"'));
-  assert.ok(topo.includes('>product manager<') && topo.includes('>backend engineer<'));
-  assert.ok(!topo.includes('>You<') && !topo.includes('aria-label="You"'));
+  assert.ok(topo.includes('>Jay</text>') && topo.includes('aria-label="Jay, Requests and answers"'));
+  assert.ok(topo.includes('aria-label="opencode-pm, product manager') && topo.includes('aria-label="anvil, backend engineer'));
+  assert.ok(!topo.includes('>You</text>') && !topo.includes('aria-label="You"'));
 
   press('3');
   const act = get('activity').innerHTML;
