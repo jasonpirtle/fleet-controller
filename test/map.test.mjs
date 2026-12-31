@@ -102,6 +102,9 @@ test('ticket stages and messages both become moves, newest first', () => {
   assert.equal(ticket.request, data.tickets.find(t => t.id === ticket.ticket).request);
   const message = moves({ handshakes: [{ msg_id: 'msg_example', item_id: 'item_123', session_id: 'ses_one', sender: 'a', recipient: 'b', topic: 'msg_123456789', created_at: now }] })[0];
   assert.deepEqual([message.item_id, message.session_id, message.topic], ['item_123', 'ses_one', 'msg_123456789']);
+  const idTopic = moves({ handshakes: [{ msg_id: 'send-example', item_id: 'lch_demo', sender: 'a', recipient: 'b', topic: 'send-114db0f9', created_at: now }] })[0];
+  assert.equal(idTopic.text, 'Message, click to read');
+  assert.equal(idTopic.item_id, 'lch_demo');
   assert.deepEqual(moves({ handshakes: [{ msg_id: 'x', sender: null, recipient: 'pt', created_at: 0 }] }), []);
 });
 
@@ -286,6 +289,12 @@ test('circle topology handles zero, one, two, and six stable ticket branches plu
       const a = L.labels[i], b = L.labels[j];
       const overlap = a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
       assert.equal(overlap, false, `${count} tickets: ${a.kind} (${a.x},${a.y},${a.width},${a.height}) and ${b.kind} (${b.x},${b.y},${b.width},${b.height}) label boxes do not overlap`);
+    }
+    for (const box of L.labels.filter(x => x.kind.startsWith('ticket-'))) for (const node of L.nodes) {
+      const radius = (node.radius || L.circleR) + (node.working ? 11 : node.tokens != null ? 5 : 0);
+      const dx = Math.max(box.x - node.x, 0, node.x - (box.x + box.width));
+      const dy = Math.max(box.y - node.y, 0, node.y - (box.y + box.height));
+      assert.ok(dx * dx + dy * dy >= radius * radius, `${count} tickets: ${box.kind} avoids ${node.id}'s rings`);
     }
     const crosses = (a, b, box) => {
       if (a[1] === b[1]) return a[1] >= box.y && a[1] <= box.y + box.height && Math.max(a[0], b[0]) > box.x && Math.min(a[0], b[0]) < box.x + box.width;

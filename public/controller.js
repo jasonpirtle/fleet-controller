@@ -49,7 +49,7 @@ const answers = new Map(), lights = new Map(), did = [];
 const dismissed = new Set(JSON.parse(localStorage.getItem('dismissed') || '[]'));
 const liveActivity = {}, liveTrace = {}, liveSessionErrors = {}, liveSessionDetails = {}, queuedCounts = {}, queuedItems = {};
 const toolNames = new Map(), checkedMsgs = new Map(), checkedInboxes = new Map();
-let data = {}, errors = [], selected = null, view = null, seen = null, sseSource = null, sseHead = 0, drawTimer = null, handoffDetail = null, handoffFocus = null, handoffFocusKey = null;
+let data = {}, errors = [], selected = null, view = null, seen = null, sseSource = null, sseHead = 0, drawTimer = null, handoffDetail = null, handoffMoveId = null, handoffFocus = null, handoffFocusKey = null, expandedHandoff = null;
 const handoffMessages = new Map(), resolvingHandoffs = new Set(), resolvedHandoffIds = new Set();
 let controllerMeta = { readOnly: false };
 let sampleConvos = () => [];
@@ -430,7 +430,7 @@ function drawTopology() {
       const project = ticket.workspace || 'Unknown project', stage = ticket.stage || 'unknown stage';
       const shown = title.length > 44 ? `${title.slice(0, 43)}…` : title;
       const ticketNo = String(ticket.id || '');
-      return `<text class="t-branch-title" x="${labelCenterX}" y="${top + 12}" text-anchor="middle"><title>${h(fullRequest)}</title>${h(shown)}</text><text class="t-branch-number" x="${labelCenterX}" y="${top + 27}" text-anchor="middle"><title>${h(ticketNo)}</title>${h(ticketNo.length > 24 ? `${ticketNo.slice(0, 21)}…` : ticketNo)}</text><text class="t-branch-meta" x="${labelCenterX}" y="${top + 42}" text-anchor="middle"><title>${h(`${project} · ${stage}`)}</title>${h(`${project.length > 34 ? `${project.slice(0, 33)}…` : project} · ${stage}`)}</text>`;
+      return `<text class="t-branch-title" x="${labelCenterX}" y="${top + 10}" text-anchor="middle"><title>${h(fullRequest)}</title>${h(shown)}</text><text class="t-branch-number" x="${labelCenterX}" y="${top + 21}" text-anchor="middle"><title>${h(ticketNo)}</title>${h(ticketNo.length > 24 ? `${ticketNo.slice(0, 21)}…` : ticketNo)}</text><text class="t-branch-meta" x="${labelCenterX}" y="${top + 32}" text-anchor="middle"><title>${h(`${project} · ${stage}`)}</title>${h(`${project.length > 34 ? `${project.slice(0, 33)}…` : project} · ${stage}`)}</text>`;
     }).join('')}
     ${L.activeCount ? `<text class="t-group-title" x="28" y="${L.activeY - 42}">Working / in conversation</text>` : ''}
     <text class="t-group-title" x="28" y="${L.idleY - 42}">Idle · ${L.idleCount}</text>
@@ -505,7 +505,7 @@ function drawActivity(d, now) {
     const badgeTxt = r.kind === 'problem' ? h(r.badge || 'problem') : r.kind === 'ticket' && r.sentBack ? 'Sent back' : word[r.kind][1];
     const handoff = r.id && view.detailLinks.find(link => link.moves?.some(m => m.id === r.id));
     const communicationColor = r.kind === 'ticket' ? COMM_COLORS.ticket : r.kind === 'msg' ? COMM_COLORS.message : null;
-    return `<div class="act-row" role="button" tabindex="0" data-agent="${h(r.agent || '')}"${handoff ? ` data-handoff="${h(handoff.key)}"` : ''} data-focus="row-${i}">${time}<span><span class="pill ${badgeCls}"${communicationColor ? ` data-text-color="${communicationColor}"` : ''}>${badgeTxt}</span></span><span class="act-route" title="${h(r.routeText)}">${route}</span><span class="act-msg" title="${h(r.detail || r.text)}">${r.ticket ? `<span class="pill neutral mono">${h(r.ticket)}</span> ` : ''}${h(r.text)}</span></div>`;
+    return `<div class="act-row" role="button" tabindex="0" data-agent="${h(r.agent || '')}"${r.id && (r.kind === 'ticket' || r.kind === 'msg') ? ` data-handoff="${h(handoff?.key || `activity:${r.id}`)}" data-handoff-move="${h(r.id)}"` : ''} data-focus="row-${i}">${time}<span><span class="pill ${badgeCls}"${communicationColor ? ` data-text-color="${communicationColor}"` : ''}>${badgeTxt}</span></span><span class="act-route" title="${h(r.routeText)}">${route}</span><span class="act-msg" title="${h(r.detail || r.text)}">${r.ticket ? `<span class="pill neutral mono">${h(r.ticket)}</span> ` : ''}${h(r.text)}</span></div>`;
   }).join('') || '<p class="act-row">Nothing yet.</p>');
 }
 
@@ -516,11 +516,8 @@ function messageFor(m) {
   const item = itemId && (data.inbox || []).find(x => String(x.id) === String(itemId));
   const body = item?.payload?.text;
   if (typeof body === 'string' && body.trim()) return { text: body, missing: false };
-  const launch = itemId && (data.launches || []).find(x => String(x.id) === String(itemId));
-  const launchText = launch?.request || launch?.prompt || launch?.message || launch?.text;
-  if (typeof launchText === 'string' && launchText.trim()) return { text: launchText, missing: false };
   const topic = String(m.topic || '');
-  return { text: 'Message text is not available.', topic, missing: true };
+  return { text: 'The full text is not saved for this agent.', topic: /^send-/i.test(topic) ? '' : topic, missing: true };
 }
 function messageText(record) {
   return record?.text || (Array.isArray(record?.content) ? record.content.filter(part => part.type === 'text').map(part => part.text).join('\n') : '');
@@ -529,38 +526,46 @@ async function resolveHandoffMessage(m) {
   if (SAMPLE || !m.item_id || resolvingHandoffs.has(m.id) || resolvedHandoffIds.has(m.id) || handoffMessages.has(m.id)) return;
   resolvingHandoffs.add(m.id);
   try {
-    if (m.session_id) {
-      const result = await A.send({ method: 'GET', path: `/api/sessions/${encodeURIComponent(m.session_id)}/messages` });
+    const recipient = stationOf(m.to);
+    const sessionId = m.session_id || recipient?.session || (data.context || []).find(x => x.agent === (m.originalTo || m.to))?.session_id;
+    if (sessionId) {
+      const result = await A.send({ method: 'GET', path: `/api/sessions/${encodeURIComponent(sessionId)}/messages` });
       const item = result.body?.data?.find?.(x => String(x.id) === String(m.item_id));
       const text = messageText(item);
-      if (text) handoffMessages.set(m.id, text);
-    }
-    if (!handoffMessages.has(m.id) && /^(?:ln_|launch_)/i.test(String(m.item_id))) {
-      const result = await A.send({ method: 'GET', path: `/api/launches/${encodeURIComponent(m.item_id)}` });
-      const launch = result.body?.data;
-      const text = launch?.request || launch?.prompt || launch?.message || launch?.text || messageText(launch);
       if (text) handoffMessages.set(m.id, text);
     }
   } finally {
     resolvingHandoffs.delete(m.id);
     resolvedHandoffIds.add(m.id);
-    if (handoffDetail && view?.detailLinks.find(x => x.key === handoffDetail)?.moves?.some(x => x.id === m.id)) drawHandoffDetail();
+    if (handoffDetail && (handoffMoveId === m.id || view?.detailLinks.find(x => x.key === handoffDetail)?.moves?.some(x => x.id === m.id))) drawHandoffDetail();
   }
 }
 function drawHandoffDetail() {
   const panel = $('handoff-detail');
   if (!panel) return;
   const link = handoffDetail && view?.detailLinks.find(x => x.key === handoffDetail);
-  if (!link) { panel.hidden = true; return; }
-  const records = [...(link.moves || [link])].sort((a, b) => b.at - a.at);
-  const newest = records[0], type = newest.kind === 'ticket' ? 'Ticket' : 'Message';
-  const body = messageFor(newest);
-  if (body.missing) resolveHandoffMessage(newest);
-  const time = newest.at ? new Date(newest.at).toLocaleString() : 'Unknown';
+  const selected = handoffMoveId ? view?.list.find(x => x.id === handoffMoveId) : null;
+  if (!link && !selected) { panel.hidden = true; return; }
+  const records = [...(link?.moves || [selected])].sort((a, b) => b.at - a.at);
+  const current = selected || records[0], type = current.kind === 'ticket' ? 'Ticket' : 'Message';
+  const body = messageFor(current);
+  if (body.missing) resolveHandoffMessage(current);
+  const time = current.at ? new Date(current.at).toLocaleString() : 'Unknown';
+  const from = current.originalFrom || current.agentFrom || current.from;
+  const to = current.originalTo || current.agentTo || current.to;
+  const endpoint = (id, ticketId = current.ticket) => {
+    const station = stationOf(id) || view?.all.find(s => s.seat && String(s.ticket) === String(ticketId) && s.name === id);
+    if (station?.seat || station?.ticketBranchAgent) return `${station.name}${station.job ? ` (${station.job})` : ''}`;
+    return labelOf(id);
+  };
+  const messageLines = String(body.text).split('\n');
+  const long = body.text.length > 360 || messageLines.length > 4;
+  const expanded = expandedHandoff === current.id;
+  const message = !long || expanded ? body.text : messageLines.length > 4 ? messageLines.slice(0, 4).join('\n') : `${body.text.slice(0, 357)}…`;
   put(panel, `<button type="button" class="handoff-close" aria-label="Close hand-off details">Close</button><h2>${type} details</h2>
-    <dl><dt>Type</dt><dd>${type}</dd><dt>From</dt><dd>${h(labelOf(newest.from))}</dd><dt>To</dt><dd>${h(labelOf(newest.to))}</dd><dt>Time</dt><dd>${h(time)}</dd>${newest.ticket ? `<dt>Ticket</dt><dd>${h(newest.ticket)}</dd>` : ''}</dl>
-    <h3>Message</h3>${body.missing ? `<p class="handoff-unavailable">${h(body.text)}${body.topic ? ` Topic: ${h(body.topic)}` : ''}</p>` : `<p class="handoff-message">${h(body.text)}</p>`}
-    ${records.length > 1 ? `<h3>Hand-offs (${records.length})</h3><ol>${records.map(m => `<li><time${m.at ? ` datetime="${h(new Date(m.at).toISOString())}"` : ''}>${h(m.at ? new Date(m.at).toLocaleString() : 'Unknown')}</time> — ${h(labelOf(m.from))} → ${h(labelOf(m.to))}${m.ticket ? ` · ${h(m.ticket)}` : ` · ${h(m.topic || 'Message')}`}</li>`).join('')}</ol>` : ''}`);
+    <dl><dt>Type</dt><dd>${type}</dd><dt>From</dt><dd>${h(endpoint(from))}</dd><dt>To</dt><dd>${h(endpoint(to))}</dd><dt>Time</dt><dd>${h(time)}</dd>${current.ticket ? `<dt>Ticket</dt><dd>${h(current.ticket)}</dd>` : ''}</dl>
+    <h3>Message</h3>${body.missing ? `<p class="handoff-unavailable">${h(body.text)}${body.topic ? ` Topic: ${h(body.topic)}` : ''}</p>` : `<p class="handoff-message">${h(message)}</p>`}${long && !body.missing ? `<button type="button" class="handoff-expand" data-handoff-show-all="${h(current.id)}">${expanded ? 'Show less' : 'Show all'}</button>` : ''}
+    ${records.length > 1 ? `<h3>Hand-offs (${records.length})</h3><ol>${records.map(m => `<li><time${m.at ? ` datetime="${h(new Date(m.at).toISOString())}"` : ''}>${h(m.at ? new Date(m.at).toLocaleString() : 'Unknown')}</time> — ${h(endpoint(m.originalFrom || m.from, m.ticket))} → ${h(endpoint(m.originalTo || m.to, m.ticket))}${m.ticket ? ` · ${h(m.ticket)}` : ` · ${h(/^send-/i.test(m.topic || '') ? 'Message' : m.topic || 'Message')}`}</li>`).join('')}</ol>` : ''}`);
   panel.hidden = false;
 }
 
@@ -637,7 +642,7 @@ function draw() {
     const from = seatsByTicketRole.get(`${m.ticket}:${m.from}`);
     const to = seatsByTicketRole.get(`${m.ticket}:${m.to}`);
     const sourceExists = m.from === HUMAN || view?.all.some(s => s.id === m.from);
-    return { ...m, from: from?.id || (sourceExists ? m.from : HUMAN), to: to?.id || m.to, sender: m.sender };
+    return { ...m, originalFrom: m.from, originalTo: m.to, from: from?.id || (sourceExists ? m.from : HUMAN), to: to?.id || m.to, sender: m.sender };
   });
   const links = lines(ticketMoves, now);
   view = { all, list, links, detailLinks: lines(ticketMoves, now, true), shown: filterStations(filter.show, all, links, now, d), d };
@@ -1224,8 +1229,10 @@ function openWheel(x, y) {
   $('radial').querySelector('.radial-item').focus({ preventScroll: true });
 }
 const closeWheel = () => $('radial').classList.remove('open');
-function openHandoff(key, target) {
+function openHandoff(key, target, moveId = null) {
   handoffDetail = key;
+  handoffMoveId = moveId;
+  expandedHandoff = null;
   handoffFocus = target;
   handoffFocusKey = key;
   drawHandoffDetail();
@@ -1234,6 +1241,8 @@ function openHandoff(key, target) {
 function closeHandoff() {
   if (!handoffDetail) return;
   handoffDetail = null;
+  handoffMoveId = null;
+  expandedHandoff = null;
   $('handoff-detail').hidden = true;
   const restore = handoffFocus?.isConnected === false && handoffFocusKey
     ? document.querySelector(`[data-handoff="${CSS.escape(handoffFocusKey)}"]`)
@@ -1278,9 +1287,11 @@ document.addEventListener('click', e => {
   const on = sel => e.target.closest(sel);
   if (handoffDetail && !on('#handoff-detail') && !on('[data-handoff]')) closeHandoff();
   if (on('.handoff-close')) return closeHandoff();
+  const expand = on('[data-handoff-show-all]');
+  if (expand) { expandedHandoff = expandedHandoff === expand.dataset.handoffShowAll ? null : expand.dataset.handoffShowAll; return drawHandoffDetail(); }
   const handoff = on('[data-handoff]');
   if (handoff) {
-    openHandoff(handoff.dataset.handoff, handoff);
+    openHandoff(handoff.dataset.handoff, handoff, handoff.dataset.handoffMove || null);
     const rowAgent = handoff.closest('.act-row')?.dataset.agent;
     if (rowAgent) pick(rowAgent);
     return;

@@ -42,7 +42,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   const writes = [];
   let failTeamRead = false;
   let tickets = [
-    { id: 'tkt_seat_app', workspace: 'app', request: 'Fix <img src=x onerror=alert(1)>', state: 'open', stage: 'build', hops: [{ stage: 'build', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_app', state: 'running', started: new Date().toISOString() }] },
+    { id: 'tkt_seat_app', workspace: 'app', request: 'Fix <img src=x onerror=alert(1)>\nSecond request line\nThird request line\nFourth request line\nFifth request line', state: 'open', stage: 'build', hops: [{ stage: 'build', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_app', state: 'running', started: new Date().toISOString() }] },
     { id: 'tkt_seat_docs', workspace: 'documentation-reference-architecture', request: 'Document the API', state: 'open', stage: 'test', hops: [{ stage: 'test', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_docs', state: 'running', started: new Date().toISOString() }] },
     { id: 'tkt_seat_next', workspace: 'next', request: 'Continue at test', state: 'open', stage: 'test', hops: [{ stage: 'build', agent: 'fe', session_id: 'ses_seat_old', state: 'done' }, { stage: 'test', agent: 'pt', session_id: 'ses_seat_pt', state: 'running', started: new Date().toISOString() }] },
     { id: 'tkt_seat_ended', workspace: 'ended', request: 'Finished hop', state: 'open', hops: [{ stage: 'build', agent: 'pe', session_id: 'ses_seat_ended', state: 'done' }] },
@@ -113,6 +113,32 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
           topic: 'ln_missing_launch',
           created_at: Date.now() - 10_000,
         }, {
+          msg_id: 'send_live_old_row',
+          item_id: 'msg_absent_old_row',
+          sender: 'forge',
+          recipient: 'wire',
+          state: 'sent',
+          topic: 'Older than six hours',
+          created_at: Date.now() - 7 * 3600_000,
+        }, {
+          msg_id: 'send_live_lch',
+          item_id: 'lch_demo',
+          session_id: 'ses_anvil_1',
+          sender: 'anvil',
+          recipient: 'wire',
+          state: 'sent',
+          topic: 'send-114db0f9',
+          created_at: Date.now() - 3_000,
+        }, {
+          msg_id: 'send_live_session',
+          item_id: 'item_session_hit',
+          session_id: 'ses_anvil_1',
+          sender: 'anvil',
+          recipient: 'wire',
+          state: 'sent',
+          topic: 'send-44ab21',
+          created_at: Date.now() - 2_000,
+        }, {
           msg_id: 'send_live_old',
           item_id: 'msg_absent_old',
           sender: 'wire',
@@ -130,6 +156,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
           created_at: Date.now() - 20_000,
         }],
       },
+      '/sessions/ses_anvil_1/messages': { data: [{ id: 'item_session_hit', type: 'user', text: 'Full text read from the session by item_id.' }] },
       '/agents/human-supervisor/inbox': { session_id: 'ses_dynamic_99', data: inbox },
     };
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -347,6 +374,10 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.match(get('handoff-detail').innerHTML, /Ticket details/);
   assert.match(get('handoff-detail').innerHTML, /Fix &#60;img src=x onerror=alert\(1\)&#62;/);
   assert.match(get('handoff-detail').innerHTML, /tkt_seat_app/);
+  assert.match(get('handoff-detail').innerHTML, /Show all/);
+  const showAll = { dataset: { handoffShowAll: 'tkt_seat_app:0' } };
+  on.click({ target: { closest: sel => sel === '#handoff-detail' ? {} : sel === '[data-handoff-show-all]' ? showAll : null } });
+  assert.match(get('handoff-detail').innerHTML, /Fifth request line/);
   assert.equal(writes.length, 0, 'opening a hand-off only reads data');
   const beforeRefreshReads = reads.length;
   fakes.document.hidden = false;
@@ -357,9 +388,8 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   const messageKey = get('topo').innerHTML.match(/data-handoff="([^"]*anvil[^"]*wire[^"]*message[^"]*)"/)?.[1].replaceAll('&#62;', '>').replaceAll('&#60;', '<');
   assert.ok(messageKey);
   on.click({ target: { closest: sel => sel === '[data-handoff]' ? { dataset: { handoff: messageKey }, focus() {}, closest: () => null } : null } });
-  assert.match(get('handoff-detail').innerHTML, /Message text is not available/);
-  assert.match(get('handoff-detail').innerHTML, /Topic: ln_missing_launch/);
-  assert.doesNotMatch(get('handoff-detail').innerHTML, /Message<\/h3><p class="handoff-message">ln_missing_launch/);
+  await waitFor(() => get('handoff-detail').innerHTML.includes('Full text read from the session by item_id.'));
+  assert.match(get('handoff-detail').innerHTML, /Full text read from the session by item_id/);
   const resolvedKey = get('topo').innerHTML.match(/data-handoff="([^"]*wire[^"]*anvil[^"]*message[^"]*)"/)?.[1].replaceAll('&#62;', '>').replaceAll('&#60;', '<');
   assert.ok(resolvedKey);
   on.click({ target: { closest: sel => sel === '[data-handoff]' ? { dataset: { handoff: resolvedKey }, focus() {}, closest: () => null } : null } });
@@ -375,13 +405,37 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.match(get('activity').innerHTML, /data-handoff=/);
   assert.match(get('activity').innerHTML, /data-text-color="#38bdf8"/);
   assert.match(get('activity').innerHTML, /Sent back/);
+  assert.match(get('activity').innerHTML, /Message, click to read/);
+  assert.doesNotMatch(get('activity').innerHTML, /send-114db0f9/);
+  const clickActivityMove = (id, agent) => {
+    const rowHtml = get('activity').innerHTML.match(new RegExp(`<div class="act-row"[^>]*data-handoff="([^"]*)"[^>]*data-handoff-move="${id}"[^>]*>`));
+    assert.ok(rowHtml, `activity row ${id} is actionable`);
+    const key = rowHtml[1].replaceAll('&#62;', '>').replaceAll('&#60;', '<').replaceAll('&#58;', ':');
+    const row = { dataset: { agent } };
+    const target = { dataset: { handoff: key, handoffMove: id }, focus() {}, closest: selector => selector === '.act-row' ? row : null };
+    on.click({ target: { closest: selector => selector === '[data-handoff]' ? target : null } });
+  };
+  clickActivityMove('send_live_old:anvil', 'anvil');
+  assert.match(get('handoff-detail').innerHTML, /Topic: Older update/);
+  assert.doesNotMatch(get('handoff-detail').innerHTML, /Ship exact SHA/);
+  clickActivityMove('send_live_old_row:wire', 'wire');
+  assert.match(get('handoff-detail').innerHTML, /Topic: Older than six hours/);
+  clickActivityMove('send_live_lch:wire', 'wire');
+  await waitFor(() => reads.includes('/sessions/ses_anvil_1/messages'));
+  assert.match(get('handoff-detail').innerHTML, /The full text is not saved for this agent/);
+  assert.doesNotMatch(get('handoff-detail').innerHTML, /send-114db0f9/);
+  assert.equal(reads.includes('/launches/lch_demo'), false, 'lch items never trigger a guessed launch read');
   const activityTicket = get('activity').innerHTML.match(/<div class="act-row"[^>]*data-handoff="([^"]*tkt_seat_app[^"]*)"[^>]*data-focus="row-[^"]*"[^>]*>/);
   assert.ok(activityTicket, 'ticket activity row has detail action');
   const activityKey = activityTicket[1].replaceAll('&#62;', '>').replaceAll('&#60;', '<');
   const activityRow = { dataset: { agent: 'seat:app:tkt_seat_app' } };
-  on.click({ target: { closest: sel => sel === '[data-handoff]' ? { dataset: { handoff: activityKey }, focus() {}, closest: child => child === '.act-row' ? activityRow : null } : null } });
+  const ticketActivityTarget = { dataset: { handoff: activityKey, handoffMove: 'tkt_seat_app:0' }, focus() {}, closest: child => child === '.act-row' ? activityRow : null };
+  on.click({ target: { closest: sel => sel === '[data-handoff]' ? ticketActivityTarget : null } });
   assert.ok(get('insp-head').innerHTML.includes('fe'), 'Activity click still selects its ticket agent');
   assert.match(get('handoff-detail').innerHTML, /Ticket details/);
+  assert.match(get('handoff-detail').innerHTML, /From<\/dt><dd>Jay/);
+  assert.match(get('handoff-detail').innerHTML, /To<\/dt><dd>fe \(frontend engineer\)/);
+  assert.doesNotMatch(get('handoff-detail').innerHTML, /seat:app:tkt_seat_app/);
   on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'seat:flow:tkt_flow_live:pm' } } : null } });
   assert.match(get('insp-feed').innerHTML, /Read its conversation/);
   assert.doesNotMatch(get('dock').innerHTML, /data-do="stop"/);

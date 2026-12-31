@@ -482,7 +482,8 @@ export function moves({ tickets = [], handshakes = [] }) {
   }
   for (const m of handshakes) {
     if (!m.sender || m.sender === m.recipient) continue;
-    out.push({ id: `${m.msg_id}:${m.recipient}`, kind: 'message', from: m.sender, to: m.recipient, at: ms(m.created_at), text: firstLine(m.topic) || 'message', topic: String(m.topic || ''), item_id: m.item_id || null, session_id: m.session_id || null, stage: (m.needs || []).join(', '), ticket: null, state: m.state });
+    const topic = String(m.topic || '');
+    out.push({ id: `${m.msg_id}:${m.recipient}`, kind: 'message', from: m.sender, to: m.recipient, at: ms(m.created_at), text: /^send-/i.test(topic) ? 'Message, click to read' : firstLine(topic) || 'Message, click to read', topic, item_id: m.item_id || null, session_id: m.session_id || null, stage: (m.needs || []).join(', '), ticket: null, state: m.state });
   }
   const returned = new Set();
   const seenByTicket = new Map();
@@ -860,9 +861,9 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
   }));
   const labels = [];
   for (const branch of branches) {
-    labels.push({ kind: 'ticket-title', x: branch.labelCenterX - 150, y: branch.top + 1, width: 300, height: 12, ticket: branch.ticket.id });
-    labels.push({ kind: 'ticket-number', x: branch.labelCenterX - 150, y: branch.top + 14, width: 300, height: 12, ticket: branch.ticket.id });
-    labels.push({ kind: 'ticket-project-stage', x: branch.labelCenterX - 150, y: branch.top + 28, width: 300, height: 14, ticket: branch.ticket.id });
+    labels.push({ kind: 'ticket-title', x: branch.labelCenterX - 150, y: branch.top + 1, width: 300, height: 10, ticket: branch.ticket.id });
+    labels.push({ kind: 'ticket-number', x: branch.labelCenterX - 150, y: branch.top + 12, width: 300, height: 10, ticket: branch.ticket.id });
+    labels.push({ kind: 'ticket-project-stage', x: branch.labelCenterX - 150, y: branch.top + 23, width: 300, height: 10, ticket: branch.ticket.id });
   }
   for (const node of nodes) {
     if (node.human) labels.push({ kind: 'name-status', x: node.x - 60, y: node.y + node.radius + 8, width: 120, height: 34, id: node.id });
