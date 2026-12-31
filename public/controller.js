@@ -2,7 +2,7 @@ import { SOURCES, connectionText, h, load } from './controller-api.js';
 import * as A from './controller-actions.js';
 import { createAssistant } from './controller-assistant.js';
 import { ask } from './controller-dialog.js';
-import { COLUMNS, HEALTH, HUMAN, HUMAN_NAME, SIZE, STAGE_COLORS, active, ago, circleCurve, circleLayout, compact, fixHint, incidents, lines, moves, needs, parseInboxItem, stations, until } from './controller-map.js';
+import { COLUMNS, COMM_COLORS, HEALTH, HUMAN, HUMAN_NAME, SIZE, STAGE_COLORS, active, ago, circleCurve, circleLayout, compact, fixHint, incidents, lines, moves, needs, parseInboxItem, stations, until } from './controller-map.js';
 
 const $ = id => document.getElementById(id);
 let SAMPLE = new URLSearchParams(location.search).has('sample');
@@ -49,7 +49,8 @@ const answers = new Map(), lights = new Map(), did = [];
 const dismissed = new Set(JSON.parse(localStorage.getItem('dismissed') || '[]'));
 const liveActivity = {}, liveTrace = {}, liveSessionErrors = {}, liveSessionDetails = {}, queuedCounts = {}, queuedItems = {};
 const toolNames = new Map(), checkedMsgs = new Map(), checkedInboxes = new Map();
-let data = {}, errors = [], selected = null, view = null, seen = null, sseSource = null, sseHead = 0, drawTimer = null;
+let data = {}, errors = [], selected = null, view = null, seen = null, sseSource = null, sseHead = 0, drawTimer = null, handoffDetail = null, handoffFocus = null, handoffFocusKey = null;
+const handoffMessages = new Map(), resolvingHandoffs = new Set(), resolvedHandoffIds = new Set();
 let controllerMeta = { readOnly: false };
 let sampleConvos = () => [];
 let page = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'board';
@@ -92,6 +93,10 @@ function put(el, html) {
   // The page's policy blocks style attributes, so sizes and colours are set from data here.
   for (const x of el.querySelectorAll('[data-width]')) x.style.width = `${x.dataset.width}%`;
   for (const x of el.querySelectorAll('[data-color]')) x.style.backgroundColor = x.dataset.color;
+  for (const x of el.querySelectorAll('[data-text-color]')) x.style.color = x.dataset.textColor;
+  for (const x of el.querySelectorAll('[data-stroke]')) x.style.stroke = x.dataset.stroke;
+  for (const x of el.querySelectorAll('[data-line-color]')) x.style.borderTopColor = x.dataset.lineColor;
+  for (const x of el.querySelectorAll('[data-fill]')) x.style.fill = x.dataset.fill;
   for (const x of el.querySelectorAll('[data-picture]')) x.style.backgroundImage = `url("${encodeURI(x.dataset.picture)}")`;
   el.scrollTop = top;
   if (key) (document.getElementById(key) || el.querySelector(`[data-focus="${CSS.escape(key)}"]`))?.focus({ preventScroll: true });
@@ -136,6 +141,7 @@ const partyInline = id => {
   return job ? `<span class="agent-name-inline">${h(nameOf(id))}</span> <span class="agent-job-inline">${h(job)}</span>` : h(nameOf(id));
 };
 const kindOf = m => (m.kind === 'ticket' ? 'ticket' : 'msg');
+const commColor = m => m.kind === 'ticket' ? COMM_COLORS.ticket : COMM_COLORS.message;
 const modelOf = s => s.model.split('/').pop();
 const chips = (name, options) => options.map(([id, label]) => `<button type="button" class="chip${filter[name] === id ? ' active' : ''}" id="${name}-${id}" data-filter="${name}" data-value="${id}" aria-pressed="${filter[name] === id}">${label}</button>`).join('');
 const rememberAgentFilter = () => {
@@ -353,7 +359,7 @@ function drawTopology() {
     ? view.shown
     : [...view.shown, ...view.all.filter(s => s.seat && !s.working && (filter.show !== 'project' || s.workspace === filter.project))];
   put($('topo-agent-filters'), agentFilterControls('topology', view.all, view.links, Date.now(), view.d));
-  put($('topo-chips'), chips('topo', [['all', 'All flows'], ['ticket', '<span class="dot info"></span>Tickets'], ['msg', '<span class="dot msg"></span>Messages']]) + (SAMPLE ? '<button type="button" class="chip primary" id="simulate">Simulate a hand-off</button>' : ''));
+  put($('topo-chips'), chips('topo', [['all', 'All flows'], ['ticket', `<span class="dot" data-color="${COMM_COLORS.ticket}"></span>Tickets`], ['msg', `<span class="dot" data-color="${COMM_COLORS.message}"></span>Messages`]]) + (SAMPLE ? '<button type="button" class="chip primary" id="simulate">Simulate a hand-off</button>' : ''));
   const rawLinks = view.links.filter(l => filter.topo === 'all' || kindOf(l) === filter.topo);
   const box = canvas.getBoundingClientRect();
   const L = circleLayout(topologyAll, view.d.tickets || [], rawLinks, { minWidth: canvas.clientWidth || box.width, minHeight: canvas.clientHeight || box.height });
@@ -370,18 +376,10 @@ function drawTopology() {
     row.push(link);
     ticketMoves.set(link.ticket, row);
   }
-  const returning = new Set();
-  for (const row of ticketMoves.values()) {
-    const seen = new Set();
-    for (const link of [...row].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))) {
-      if (seen.has(link.to)) returning.add(link.key);
-      seen.add(link.from); seen.add(link.to);
-    }
-  }
   const edges = links.map(l => {
     const a = places.get(l.from), b = places.get(l.to);
     if (!a || !b) return '';
-    const back = l.kind === 'ticket' && returning.has(l.key), kind = kindOf(l);
+    const back = l.kind === 'ticket' && l.sentBack, kind = kindOf(l);
     const branch = l.kind === 'ticket' ? L.branches.find(row => String(row.ticket.id) === String(l.ticket)) : null;
     const jayBranch = branch && (l.agentFrom === HUMAN || l.from === HUMAN);
     const path = jayBranch
@@ -404,7 +402,8 @@ function drawTopology() {
     const newest = l.kind === 'ticket' && ticket?.state === 'open' && ticket.hops?.at(-1)?.state === 'running' && l.at === Math.max(...(ticketMoves.get(l.ticket) || []).map(x => x.at));
     const marker = back ? 'ar-return' : `ar-${kind}`;
     const cls = `t-edge ${kind}${l.kind === 'message' ? ' dash' : ''}${back ? ' return dash' : ''}${newest ? ' newest' : ''}${touches(l) ? ' hot' : ' dim'}`;
-    return { hot: touches(l), html: `<path class="${cls}" data-key="${h(l.key)}" d="${path}" marker-end="url(#${marker})" aria-label="${h(title)}"><title>${h(title)}${l.count > 1 ? ` (${l.count} hand-offs)` : ''}</title></path>${l.count > 1 ? `<text class="t-edge-count" x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 - 8}">${l.count}</text>` : ''}` };
+    const description = `${back ? 'Sent back' : l.kind === 'ticket' ? 'Ticket' : 'Message'}: ${title}${l.count > 1 ? ` (${l.count} hand-offs)` : ''}`;
+    return { hot: touches(l), html: `<g class="t-handoff" role="button" tabindex="0" data-handoff="${h(l.key)}" aria-label="${h(description)}"><path class="t-edge-hit" d="${path}"/><path class="${cls}" data-stroke="${commColor(l)}" d="${path}" marker-end="url(#${marker})" aria-hidden="true"/></g>${l.count > 1 ? `<text class="t-edge-count" x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 - 8}" aria-hidden="true">${l.count}</text>` : ''}` };
   }).filter(Boolean).sort((a, b) => a.hot - b.hot);
   const branchEdges = filter.topo === 'msg' ? [] : L.branches.flatMap(({ ticket, ids }) => {
     const first = places.get(ids[1]), jay = places.get(HUMAN);
@@ -415,18 +414,23 @@ function drawTopology() {
     const start = jay.x + side * (jay.radius + 3), trunk = jay.x + side * 64;
     const rowY = first.y - 25, end = first.x - side * (first.radius + 3);
     const path = `M${start} ${jay.y}L${trunk} ${jay.y}L${trunk} ${rowY}L${end} ${rowY}L${end} ${first.y}`;
-    return [`<path class="t-branch-edge" d="${path}" marker-end="url(#ar-ticket)" aria-label="${h(text)}"><title>${h(text)}</title></path>`];
+    const to = first.agentId || first.id;
+    const key = `${HUMAN}>${ids[1]}>ticket>${ticket.id}`;
+    view.detailLinks.push({ key, kind: 'ticket', ticket: ticket.id, count: 1, moves: [{ id: `${ticket.id}:first`, kind: 'ticket', from: HUMAN, to, at: Date.parse(ticket.hops?.[0]?.started || '') || 0, ticket: ticket.id, request: String(ticket.request || ''), text: String(ticket.request || '') }] });
+    return [`<g class="t-handoff t-branch-handoff" role="button" tabindex="0" data-handoff="${h(key)}" aria-label="${h(`Ticket: ${text}`)}"><path class="t-edge-hit" d="${path}"/><path class="t-branch-edge" data-stroke="${COMM_COLORS.ticket}" d="${path}" marker-end="url(#ar-ticket)" aria-hidden="true"/></g>`];
   });
   const key = Object.entries(STAGE_COLORS).map(([stage, color]) => `<span class="t-key-item"><i data-color="${color}"></i>${stage[0].toUpperCase()}${stage.slice(1)}</span>`).join('');
-  const edgeDefs = [['ticket', '#38bdf8'], ['msg', '#a78bfa'], ['return', '#c084fc']].map(([id, color]) => `<marker id="ar-${id}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1.3 8.8 5 0 8.7z" fill="${color}"/></marker>`).join('');
-  put(canvas, `<div class="t-stage-key" aria-label="Stage colours">${key}</div><svg viewBox="0 0 ${L.width} ${L.height}" id="topoSvg" width="${L.width}" height="${L.height}" role="group" aria-label="Ticket branches, agents, and hand-offs"><defs>${edgeDefs}</defs>
+  const edgeKey = `<div class="t-comm-key" aria-label="Communication line key"><span class="t-comm-item"><i data-line-color="${COMM_COLORS.ticket}"></i>Ticket</span><span class="t-comm-item"><i class="return" data-line-color="${COMM_COLORS.ticket}"></i>Sent back</span><span class="t-comm-item"><i class="message" data-line-color="${COMM_COLORS.message}"></i>Message</span></div>`;
+  const edgeDefs = [['ticket', COMM_COLORS.ticket], ['msg', COMM_COLORS.message], ['return', COMM_COLORS.ticket]].map(([id, color]) => `<marker id="ar-${id}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1.3 8.8 5 0 8.7z" data-fill="${color}"/></marker>`).join('');
+  put(canvas, `<div class="t-stage-key" aria-label="Stage colours">${key}</div>${edgeKey}<svg viewBox="0 0 ${L.width} ${L.height}" id="topoSvg" width="${L.width}" height="${L.height}" role="group" aria-label="Ticket branches, agents, and hand-offs"><defs>${edgeDefs}</defs>
     <g id="edges">${branchEdges.join('')}${edges.map(e => e.html).join('')}</g>
     ${L.branches.map(({ ticket, top, labelCenterX }) => {
       const fullRequest = String(ticket.request || ticket.id);
       const title = fullRequest.replace(/\s+https?:\/\/\S+/gi, '').replace(/\s+\d{4}-\d{2}-\d{2}\s*$/, '').trim();
       const project = ticket.workspace || 'Unknown project', stage = ticket.stage || 'unknown stage';
       const shown = title.length > 44 ? `${title.slice(0, 43)}…` : title;
-      return `<text class="t-branch-title" x="${labelCenterX}" y="${top + 14}" text-anchor="middle"><title>${h(fullRequest)}</title>${h(shown)}</text><text class="t-branch-meta" x="${labelCenterX}" y="${top + 32}" text-anchor="middle"><title>${h(`${project} · ${stage} · ${ticket.id}`)}</title>${h(`${project.length > 34 ? `${project.slice(0, 33)}…` : project} · ${stage}`)}</text>`;
+      const ticketNo = String(ticket.id || '');
+      return `<text class="t-branch-title" x="${labelCenterX}" y="${top + 12}" text-anchor="middle"><title>${h(fullRequest)}</title>${h(shown)}</text><text class="t-branch-number" x="${labelCenterX}" y="${top + 27}" text-anchor="middle"><title>${h(ticketNo)}</title>${h(ticketNo.length > 24 ? `${ticketNo.slice(0, 21)}…` : ticketNo)}</text><text class="t-branch-meta" x="${labelCenterX}" y="${top + 42}" text-anchor="middle"><title>${h(`${project} · ${stage}`)}</title>${h(`${project.length > 34 ? `${project.slice(0, 33)}…` : project} · ${stage}`)}</text>`;
     }).join('')}
     ${L.activeCount ? `<text class="t-group-title" x="28" y="${L.activeY - 42}">Working / in conversation</text>` : ''}
     <text class="t-group-title" x="28" y="${L.idleY - 42}">Idle · ${L.idleCount}</text>
@@ -472,7 +476,7 @@ function drawActivity(d, now) {
   }));
   const allRows = [
     ...inc.map(x => ({ ...x, kind: 'problem', routeText: x.from && x.to ? `${labelOf(x.from)} → ${labelOf(x.to)}` : (x.agent ? labelOf(x.agent) : x.routeText) })),
-    ...view.list.map(m => ({ at: m.at, kind: kindOf(m), from: m.from, to: m.to, routeText: `${labelOf(m.from)} → ${labelOf(m.to)}`, text: m.text, agent: m.to === HUMAN ? m.from : m.to })),
+    ...view.list.map(m => ({ ...m, kind: kindOf(m), from: m.from, to: m.to, routeText: `${labelOf(m.from)} → ${labelOf(m.to)}`, text: m.text, agent: m.to === HUMAN ? m.from : m.to })),
     ...condRows,
     ...did.map(x => ({ at: x.at, kind: 'you', isHuman: true, routeText: HUMAN_NAME, text: `${x.what}: ${x.result}`, agent: x.agent, bad: !x.ok })),
   ].sort((a, b) => b.at - a.at);
@@ -484,7 +488,7 @@ function drawActivity(d, now) {
   }).slice(0, 200);
   put($('act-chips'), chips('act', [['all', 'All'], ['problem', `Problems (${probCount})`], ['ticket', 'Tickets'], ['msg', 'Messages'], ['alert', 'Alerts'], ['you', `${h(HUMAN_NAME)} did`]]));
   $('act-count').textContent = `${rows.length} ${rows.length === 1 ? 'event' : 'events'}`;
-  const word = { ticket: ['info', 'ticket'], msg: ['neutral', 'message'], alert: ['crit', 'alert'], you: ['ok', h(HUMAN_NAME)] };
+  const word = { ticket: ['communication-ticket', 'ticket'], msg: ['communication-message', 'message'], alert: ['crit', 'alert'], you: ['ok', h(HUMAN_NAME)] };
   put($('activity'), rows.map((r, i) => {
     const iso = isoTime(r.at);
     const time = iso
@@ -498,9 +502,66 @@ function drawActivity(d, now) {
         : r.subject ? partyHtml(r.subject)
         : `<span class="party"><span class="party-name">${h(r.routeText)}</span></span>`;
     const badgeCls = r.bad || r.kind === 'problem' ? (r.badge === 'quota warn' || r.badge === 'escalated' ? 'warn' : 'crit') : word[r.kind][0];
-    const badgeTxt = r.kind === 'problem' ? h(r.badge || 'problem') : word[r.kind][1];
-    return `<div class="act-row" role="button" tabindex="0" data-agent="${h(r.agent || '')}" data-focus="row-${i}">${time}<span><span class="pill ${badgeCls}">${badgeTxt}</span></span><span class="act-route" title="${h(r.routeText)}">${route}</span><span class="act-msg" title="${h(r.detail || r.text)}">${r.ticket ? `<span class="pill neutral mono">${h(r.ticket)}</span> ` : ''}${h(r.text)}</span></div>`;
+    const badgeTxt = r.kind === 'problem' ? h(r.badge || 'problem') : r.kind === 'ticket' && r.sentBack ? 'Sent back' : word[r.kind][1];
+    const handoff = r.id && view.detailLinks.find(link => link.moves?.some(m => m.id === r.id));
+    const communicationColor = r.kind === 'ticket' ? COMM_COLORS.ticket : r.kind === 'msg' ? COMM_COLORS.message : null;
+    return `<div class="act-row" role="button" tabindex="0" data-agent="${h(r.agent || '')}"${handoff ? ` data-handoff="${h(handoff.key)}"` : ''} data-focus="row-${i}">${time}<span><span class="pill ${badgeCls}"${communicationColor ? ` data-text-color="${communicationColor}"` : ''}>${badgeTxt}</span></span><span class="act-route" title="${h(r.routeText)}">${route}</span><span class="act-msg" title="${h(r.detail || r.text)}">${r.ticket ? `<span class="pill neutral mono">${h(r.ticket)}</span> ` : ''}${h(r.text)}</span></div>`;
   }).join('') || '<p class="act-row">Nothing yet.</p>');
+}
+
+function messageFor(m) {
+  if (m.kind === 'ticket') return { text: m.request || 'Ticket request is unavailable.', missing: !m.request };
+  if (handoffMessages.has(m.id)) return { text: handoffMessages.get(m.id), missing: false };
+  const itemId = m.item_id;
+  const item = itemId && (data.inbox || []).find(x => String(x.id) === String(itemId));
+  const body = item?.payload?.text;
+  if (typeof body === 'string' && body.trim()) return { text: body, missing: false };
+  const launch = itemId && (data.launches || []).find(x => String(x.id) === String(itemId));
+  const launchText = launch?.request || launch?.prompt || launch?.message || launch?.text;
+  if (typeof launchText === 'string' && launchText.trim()) return { text: launchText, missing: false };
+  const topic = String(m.topic || '');
+  return { text: 'Message text is not available.', topic, missing: true };
+}
+function messageText(record) {
+  return record?.text || (Array.isArray(record?.content) ? record.content.filter(part => part.type === 'text').map(part => part.text).join('\n') : '');
+}
+async function resolveHandoffMessage(m) {
+  if (SAMPLE || !m.item_id || resolvingHandoffs.has(m.id) || resolvedHandoffIds.has(m.id) || handoffMessages.has(m.id)) return;
+  resolvingHandoffs.add(m.id);
+  try {
+    if (m.session_id) {
+      const result = await A.send({ method: 'GET', path: `/api/sessions/${encodeURIComponent(m.session_id)}/messages` });
+      const item = result.body?.data?.find?.(x => String(x.id) === String(m.item_id));
+      const text = messageText(item);
+      if (text) handoffMessages.set(m.id, text);
+    }
+    if (!handoffMessages.has(m.id) && /^(?:ln_|launch_)/i.test(String(m.item_id))) {
+      const result = await A.send({ method: 'GET', path: `/api/launches/${encodeURIComponent(m.item_id)}` });
+      const launch = result.body?.data;
+      const text = launch?.request || launch?.prompt || launch?.message || launch?.text || messageText(launch);
+      if (text) handoffMessages.set(m.id, text);
+    }
+  } finally {
+    resolvingHandoffs.delete(m.id);
+    resolvedHandoffIds.add(m.id);
+    if (handoffDetail && view?.detailLinks.find(x => x.key === handoffDetail)?.moves?.some(x => x.id === m.id)) drawHandoffDetail();
+  }
+}
+function drawHandoffDetail() {
+  const panel = $('handoff-detail');
+  if (!panel) return;
+  const link = handoffDetail && view?.detailLinks.find(x => x.key === handoffDetail);
+  if (!link) { panel.hidden = true; return; }
+  const records = [...(link.moves || [link])].sort((a, b) => b.at - a.at);
+  const newest = records[0], type = newest.kind === 'ticket' ? 'Ticket' : 'Message';
+  const body = messageFor(newest);
+  if (body.missing) resolveHandoffMessage(newest);
+  const time = newest.at ? new Date(newest.at).toLocaleString() : 'Unknown';
+  put(panel, `<button type="button" class="handoff-close" aria-label="Close hand-off details">Close</button><h2>${type} details</h2>
+    <dl><dt>Type</dt><dd>${type}</dd><dt>From</dt><dd>${h(labelOf(newest.from))}</dd><dt>To</dt><dd>${h(labelOf(newest.to))}</dd><dt>Time</dt><dd>${h(time)}</dd>${newest.ticket ? `<dt>Ticket</dt><dd>${h(newest.ticket)}</dd>` : ''}</dl>
+    <h3>Message</h3>${body.missing ? `<p class="handoff-unavailable">${h(body.text)}${body.topic ? ` Topic: ${h(body.topic)}` : ''}</p>` : `<p class="handoff-message">${h(body.text)}</p>`}
+    ${records.length > 1 ? `<h3>Hand-offs (${records.length})</h3><ol>${records.map(m => `<li><time${m.at ? ` datetime="${h(new Date(m.at).toISOString())}"` : ''}>${h(m.at ? new Date(m.at).toLocaleString() : 'Unknown')}</time> — ${h(labelOf(m.from))} → ${h(labelOf(m.to))}${m.ticket ? ` · ${h(m.ticket)}` : ` · ${h(m.topic || 'Message')}`}</li>`).join('')}</ol>` : ''}`);
+  panel.hidden = false;
 }
 
 function drawInspector(d, now) {
@@ -579,7 +640,7 @@ function draw() {
     return { ...m, from: from?.id || (sourceExists ? m.from : HUMAN), to: to?.id || m.to, sender: m.sender };
   });
   const links = lines(ticketMoves, now);
-  view = { all, list, links, shown: filterStations(filter.show, all, links, now, d), d };
+  view = { all, list, links, detailLinks: lines(ticketMoves, now, true), shown: filterStations(filter.show, all, links, now, d), d };
   if (!all.some(s => s.id === selected)) selected = (view.shown.find(condition) || view.shown.find(s => s.state === 'working') || view.shown[0] || all[0])?.id ?? null;
   for (const t of document.querySelectorAll('.tab')) { t.classList.toggle('active', t.dataset.view === page); t.setAttribute('aria-pressed', t.dataset.view === page); }
   for (const v of VIEWS) $(`view-${v}`).classList.toggle('active', v === page);
@@ -592,6 +653,7 @@ function draw() {
   drawTriage(d, now); drawInspector(d, now);
   assistant.syncStations(all, now);
   if (page === 'board') drawBoard(now); else if (page === 'topology') drawTopology(); else drawActivity(d, now);
+  drawHandoffDetail();
   // Only a hand-off that arrived since the last look gets a pulse; the first look is history.
   if (seen) for (const m of list) if (!seen.has(m.id)) pulse(m);
   seen = new Set(list.map(m => m.id));
@@ -1162,6 +1224,24 @@ function openWheel(x, y) {
   $('radial').querySelector('.radial-item').focus({ preventScroll: true });
 }
 const closeWheel = () => $('radial').classList.remove('open');
+function openHandoff(key, target) {
+  handoffDetail = key;
+  handoffFocus = target;
+  handoffFocusKey = key;
+  drawHandoffDetail();
+  $('handoff-detail').querySelector('.handoff-close')?.focus({ preventScroll: true });
+}
+function closeHandoff() {
+  if (!handoffDetail) return;
+  handoffDetail = null;
+  $('handoff-detail').hidden = true;
+  const restore = handoffFocus?.isConnected === false && handoffFocusKey
+    ? document.querySelector(`[data-handoff="${CSS.escape(handoffFocusKey)}"]`)
+    : handoffFocus;
+  restore?.focus?.({ preventScroll: true });
+  handoffFocus = null;
+  handoffFocusKey = null;
+}
 
 /* The palette */
 let found = [], at = 0;
@@ -1194,8 +1274,17 @@ $('palette').addEventListener('keydown', e => {
 });
 
 document.addEventListener('click', e => {
-  if (e.target.closest?.('#assistant-panel')) return;
+  if (e.target.closest?.('#assistant-panel')) { if (handoffDetail) closeHandoff(); return; }
   const on = sel => e.target.closest(sel);
+  if (handoffDetail && !on('#handoff-detail') && !on('[data-handoff]')) closeHandoff();
+  if (on('.handoff-close')) return closeHandoff();
+  const handoff = on('[data-handoff]');
+  if (handoff) {
+    openHandoff(handoff.dataset.handoff, handoff);
+    const rowAgent = handoff.closest('.act-row')?.dataset.agent;
+    if (rowAgent) pick(rowAgent);
+    return;
+  }
   const doing = on('[data-do]'), openChat = on('[data-open-chat]'), need = on('[data-need]'), row = on('[data-row]'), chip = on('[data-filter]'), tab = on('[data-view]'), agent = on('[data-agent]');
   closeWheel();
   if (e.target === $('palette')) return $('palette').close();
@@ -1248,6 +1337,7 @@ document.addEventListener('contextmenu', e => {
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); return $('palette').open ? $('palette').close() : document.querySelector('dialog[open]') || openPalette(); }
   if (e.key === 'Escape') {
+    if (handoffDetail) { e.preventDefault(); closeHandoff(); return; }
     closeWheel();
     if (!document.querySelector('dialog[open]') && e.target.closest?.('#assistant-panel') && !e.target.closest?.('textarea, input, select')) {
       assistant.closePanel();

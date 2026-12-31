@@ -104,6 +104,30 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
           state: 'sent',
           topic: 'Ship exact SHA?',
           created_at: Date.now() - 30_000,
+        }, {
+          msg_id: 'send_live_unresolved',
+          item_id: 'msg_missing_payload',
+          sender: 'anvil',
+          recipient: 'wire',
+          state: 'sent',
+          topic: 'ln_missing_launch',
+          created_at: Date.now() - 10_000,
+        }, {
+          msg_id: 'send_live_old',
+          item_id: 'msg_absent_old',
+          sender: 'wire',
+          recipient: 'anvil',
+          state: 'sent',
+          topic: 'Older update',
+          created_at: Date.now() - 40_000,
+        }, {
+          msg_id: 'send_live_resolved',
+          item_id: 'msg_live_dup',
+          sender: 'wire',
+          recipient: 'anvil',
+          state: 'sent',
+          topic: 'm4',
+          created_at: Date.now() - 20_000,
         }],
       },
       '/agents/human-supervisor/inbox': { session_id: 'ses_dynamic_99', data: inbox },
@@ -291,6 +315,14 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   }
   assert.notEqual(topologyNode(appSeat), topologyNode(docsSeat));
   assert.ok(get('topo').innerHTML.includes('tkt_seat_app'));
+  assert.match(get('topo').innerHTML, /aria-label="Communication line key"/);
+  assert.match(get('topo').innerHTML, /Sent back/);
+  assert.match(get('topo').innerHTML, /data-line-color="#38bdf8"/);
+  assert.match(get('topo').innerHTML, /data-line-color="#a78bfa"/);
+  assert.match(get('topo').innerHTML, /data-fill="#38bdf8"/);
+  assert.match(get('topo').innerHTML, /data-fill="#a78bfa"/);
+  assert.match(get('topo').innerHTML, /t-branch-number[^]*tkt_seat_app/);
+  assert.ok(get('topo').innerHTML.indexOf('t-comm-key') < get('topo').innerHTML.indexOf('<svg'), 'line key occupies its own row outside the map drawing');
   const flowHtml = get('topo').innerHTML;
   assert.ok(flowHtml.includes('seat:flow:tkt_flow_live'));
   assert.ok(flowHtml.includes('Done'));
@@ -307,6 +339,49 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.doesNotMatch(get('topo').innerHTML, /class="t-branch-edge"/);
   assert.ok((get('topo').innerHTML.match(/class="t-edge msg/g) || []).length > 0);
   chooseTopo('all');
+  const ticketLineKey = get('topo').innerHTML.match(/data-handoff="([^"]*tkt_seat_app[^"]*)"/)?.[1].replaceAll('&#62;', '>').replaceAll('&#60;', '<');
+  assert.ok(ticketLineKey, 'ticket line has a keyboard-operable detail target');
+  const fakeHandoff = { dataset: { handoff: ticketLineKey }, focus() {}, closest: () => null };
+  on.click({ target: { closest: sel => sel === '[data-handoff]' ? fakeHandoff : null } });
+  assert.equal(get('handoff-detail').hidden, false, `opened ${ticketLineKey}`);
+  assert.match(get('handoff-detail').innerHTML, /Ticket details/);
+  assert.match(get('handoff-detail').innerHTML, /Fix &#60;img src=x onerror=alert\(1\)&#62;/);
+  assert.match(get('handoff-detail').innerHTML, /tkt_seat_app/);
+  assert.equal(writes.length, 0, 'opening a hand-off only reads data');
+  const beforeRefreshReads = reads.length;
+  fakes.document.hidden = false;
+  intervalFns[0]();
+  await waitFor(() => reads.length > beforeRefreshReads);
+  assert.equal(get('handoff-detail').hidden, false, 'refresh keeps the selected detail open');
+  assert.match(get('handoff-detail').innerHTML, /tkt_seat_app/);
+  const messageKey = get('topo').innerHTML.match(/data-handoff="([^"]*anvil[^"]*wire[^"]*message[^"]*)"/)?.[1].replaceAll('&#62;', '>').replaceAll('&#60;', '<');
+  assert.ok(messageKey);
+  on.click({ target: { closest: sel => sel === '[data-handoff]' ? { dataset: { handoff: messageKey }, focus() {}, closest: () => null } : null } });
+  assert.match(get('handoff-detail').innerHTML, /Message text is not available/);
+  assert.match(get('handoff-detail').innerHTML, /Topic: ln_missing_launch/);
+  assert.doesNotMatch(get('handoff-detail').innerHTML, /Message<\/h3><p class="handoff-message">ln_missing_launch/);
+  const resolvedKey = get('topo').innerHTML.match(/data-handoff="([^"]*wire[^"]*anvil[^"]*message[^"]*)"/)?.[1].replaceAll('&#62;', '>').replaceAll('&#60;', '<');
+  assert.ok(resolvedKey);
+  on.click({ target: { closest: sel => sel === '[data-handoff]' ? { dataset: { handoff: resolvedKey }, focus() {}, closest: () => null } : null } });
+  assert.match(get('handoff-detail').innerHTML, /Ship exact SHA\?/);
+  assert.match(get('handoff-detail').innerHTML, /Hand-offs \(2\)/);
+  const listedTimes = [...get('handoff-detail').innerHTML.matchAll(/<time datetime="([^"]+)"/g)].map(m => Date.parse(m[1]));
+  assert.equal(listedTimes.length, 2);
+  assert.ok(listedTimes[0] > listedTimes[1], 'a grouped line lists newest hand-off first');
+  on.keydown({ key: 'Escape', target: {}, preventDefault() {} });
+  assert.equal(get('handoff-detail').hidden, true);
+  press('3');
+  assert.match(get('activity').innerHTML, /tkt_seat_app/);
+  assert.match(get('activity').innerHTML, /data-handoff=/);
+  assert.match(get('activity').innerHTML, /data-text-color="#38bdf8"/);
+  assert.match(get('activity').innerHTML, /Sent back/);
+  const activityTicket = get('activity').innerHTML.match(/<div class="act-row"[^>]*data-handoff="([^"]*tkt_seat_app[^"]*)"[^>]*data-focus="row-[^"]*"[^>]*>/);
+  assert.ok(activityTicket, 'ticket activity row has detail action');
+  const activityKey = activityTicket[1].replaceAll('&#62;', '>').replaceAll('&#60;', '<');
+  const activityRow = { dataset: { agent: 'seat:app:tkt_seat_app' } };
+  on.click({ target: { closest: sel => sel === '[data-handoff]' ? { dataset: { handoff: activityKey }, focus() {}, closest: child => child === '.act-row' ? activityRow : null } : null } });
+  assert.ok(get('insp-head').innerHTML.includes('fe'), 'Activity click still selects its ticket agent');
+  assert.match(get('handoff-detail').innerHTML, /Ticket details/);
   on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'seat:flow:tkt_flow_live:pm' } } : null } });
   assert.match(get('insp-feed').innerHTML, /Read its conversation/);
   assert.doesNotMatch(get('dock').innerHTML, /data-do="stop"/);

@@ -475,26 +475,35 @@ export function moves({ tickets = [], handshakes = [] }) {
     let from = sender;
     for (const [i, hop] of (t.hops || []).entries()) {
       if (hop.agent !== from) {
-        out.push({ id: `${t.id}:${i}`, kind: 'ticket', from, to: hop.agent, at: ms(hop.started), text: firstLine(t.request), stage: hop.stage, ticket: t.id, sender, state: t.state });
+        out.push({ id: `${t.id}:${i}`, kind: 'ticket', from, to: hop.agent, at: ms(hop.started), text: String(t.request || ''), stage: hop.stage, ticket: t.id, sender, state: t.state, request: String(t.request || ''), session_id: hop.session_id || null });
       }
       from = hop.agent;
     }
   }
   for (const m of handshakes) {
     if (!m.sender || m.sender === m.recipient) continue;
-    out.push({ id: `${m.msg_id}:${m.recipient}`, kind: 'message', from: m.sender, to: m.recipient, at: ms(m.created_at), text: firstLine(m.topic) || 'message', stage: (m.needs || []).join(', '), ticket: null, state: m.state });
+    out.push({ id: `${m.msg_id}:${m.recipient}`, kind: 'message', from: m.sender, to: m.recipient, at: ms(m.created_at), text: firstLine(m.topic) || 'message', topic: String(m.topic || ''), item_id: m.item_id || null, session_id: m.session_id || null, stage: (m.needs || []).join(', '), ticket: null, state: m.state });
   }
-  return out.sort((a, b) => b.at - a.at);
+  const returned = new Set();
+  const seenByTicket = new Map();
+  for (const move of [...out].filter(m => m.kind === 'ticket').sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))) {
+    const seen = seenByTicket.get(move.ticket) || new Set();
+    if (seen.has(move.to)) returned.add(move.id);
+    seen.add(move.from); seen.add(move.to);
+    seenByTicket.set(move.ticket, seen);
+  }
+  return out.map(move => returned.has(move.id) ? { ...move, sentBack: true } : move).sort((a, b) => b.at - a.at);
 }
 
 /** One line per direction and kind, carrying its newest move. After six hours a line leaves the map; the hand-off log still has it. */
-export function lines(list, now) {
+export function lines(list, now, includeOld = false) {
   const by = new Map();
   for (const m of list) {
-    if (now - m.at > LINE_MS) continue;
+    if (!includeOld && now - m.at > LINE_MS) continue;
     const key = `${m.from}>${m.to}>${m.kind}${m.ticket ? `>${m.ticket}` : ''}`;
     const hit = by.get(key);
-    if (hit) hit.count += 1; else by.set(key, { key, ...m, count: 1 });
+    if (hit) { hit.count += 1; hit.moves.push(m); if (m.at > hit.at) Object.assign(hit, m); }
+    else by.set(key, { key, ...m, count: 1, moves: [m] });
   }
   return [...by.values()].map(l => ({ ...l, strength: Math.max(0.28, 1 - (now - l.at) / LINE_MS) }));
 }
@@ -731,6 +740,7 @@ export function active(list, links, now) {
 
 export const SIZE = { width: 1060, w: 185, h: 82, top: 40, row: 102 };
 export const STAGE_COLORS = { plan: '#7c3aed', build: '#0369a1', test: '#15803d', accept: '#be185d', support: '#475569' };
+export const COMM_COLORS = { ticket: '#38bdf8', message: '#a78bfa' };
 /** Fixed places for a set of stations. The person sits above Plan, where requests start. */
 export function layout(list, { person = true, minWidth = SIZE.width, minHeight = 0 } = {}) {
   const cols = COLUMNS.map(c => ({ ...c, items: list.filter(s => s.column === c.id) }));
@@ -850,8 +860,9 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
   }));
   const labels = [];
   for (const branch of branches) {
-    labels.push({ kind: 'ticket-title', x: branch.labelCenterX - 150, y: branch.top + 1, width: 300, height: 17, ticket: branch.ticket.id });
-    labels.push({ kind: 'ticket-project-stage', x: branch.labelCenterX - 150, y: branch.top + 19, width: 300, height: 17, ticket: branch.ticket.id });
+    labels.push({ kind: 'ticket-title', x: branch.labelCenterX - 150, y: branch.top + 1, width: 300, height: 12, ticket: branch.ticket.id });
+    labels.push({ kind: 'ticket-number', x: branch.labelCenterX - 150, y: branch.top + 14, width: 300, height: 12, ticket: branch.ticket.id });
+    labels.push({ kind: 'ticket-project-stage', x: branch.labelCenterX - 150, y: branch.top + 28, width: 300, height: 14, ticket: branch.ticket.id });
   }
   for (const node of nodes) {
     if (node.human) labels.push({ kind: 'name-status', x: node.x - 60, y: node.y + node.radius + 8, width: 120, height: 34, id: node.id });

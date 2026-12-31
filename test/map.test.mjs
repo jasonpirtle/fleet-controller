@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HUMAN, HUMAN_NAME, SIZE, STAGE_COLORS, active, circleCurve, circleLayout, curve, jobOf, layout, lines, mainRole, moves, needs, parseInboxItem, stations, ticketSeats } from '../public/controller-map.js';
+import { COMM_COLORS, HUMAN, HUMAN_NAME, SIZE, STAGE_COLORS, active, circleCurve, circleLayout, curve, jobOf, layout, lines, mainRole, moves, needs, parseInboxItem, stations, ticketSeats } from '../public/controller-map.js';
 import { sample } from '../public/controller-sample.js';
 
 const now = Date.parse('2026-12-27T12:00:00Z');
@@ -86,6 +86,7 @@ test('ticket hand-offs create ticket-scoped seat routes and preserve sender iden
   assert.deepEqual(seats.map(s => [s.name, s.done]), [['pm', true], ['fe', false], ['pt', true]]);
   assert.deepEqual([...route].reverse().map(m => [m.from, m.to]), [['claude-code-jay-session', 'pm'], ['pm', 'fe'], ['fe', 'pt'], ['pt', 'fe']]);
   assert.ok(route.every(m => m.sender === 'claude-code-jay-session'));
+  assert.equal(route[0].sentBack, true, 'a repeated ticket recipient is identified as sent back');
   assert.equal(lines(route, now).length, 4);
   assert.equal(ticketSeats([{ ...ticket, id: 'cancel', state: 'cancelled' }], [], now).length, 0);
   assert.equal(ticketSeats([{ ...ticket, id: 'finished', state: 'done', finished_at: now - 31 * 60_000 }], [], now).length, 0);
@@ -97,6 +98,10 @@ test('ticket stages and messages both become moves, newest first', () => {
   assert.deepEqual(list.map(m => m.at), list.map(m => m.at).toSorted((a, b) => b - a));
   assert.ok(list.some(m => m.kind === 'ticket' && m.from === HUMAN && m.to === 'opencode-pm'));
   assert.ok(list.some(m => m.kind === 'message' && m.from === 'opencode' && m.to === 'anvil'));
+  const ticket = list.find(m => m.kind === 'ticket');
+  assert.equal(ticket.request, data.tickets.find(t => t.id === ticket.ticket).request);
+  const message = moves({ handshakes: [{ msg_id: 'msg_example', item_id: 'item_123', session_id: 'ses_one', sender: 'a', recipient: 'b', topic: 'msg_123456789', created_at: now }] })[0];
+  assert.deepEqual([message.item_id, message.session_id, message.topic], ['item_123', 'ses_one', 'msg_123456789']);
   assert.deepEqual(moves({ handshakes: [{ msg_id: 'x', sender: null, recipient: 'pt', created_at: 0 }] }), []);
 });
 
@@ -105,6 +110,8 @@ test('repeat hand-offs share one line, and old ones drop off', () => {
   const [only, ...rest] = lines([m(1, 1), m(2, 2), m(3, 30)], now);
   assert.equal(rest.length, 0);
   assert.equal(only.count, 2);
+  assert.deepEqual(only.moves.map(x => x.id), [1, 2]);
+  assert.deepEqual(lines(only.moves, now)[0].moves.map(x => x.at), [now - 3600_000, now - 2 * 3600_000]);
 });
 
 test('the tray lists approvals, blocked tickets, inbox items, questions and lost messages', () => {
@@ -267,6 +274,7 @@ test('circle topology handles zero, one, two, and six stable ticket branches plu
     const links = tickets.map(t => ({ kind: 'message', from: 'pm', to: 'fe' }));
     const L = circleLayout([...mkSeats(tickets), ...idle], tickets, links, { minWidth: 1060 });
     assert.equal(L.branches.length, count);
+    assert.ok(L.labels.some(box => box.kind === 'ticket-number' && box.ticket === 'tkt_circle_0'));
     assert.ok(L.width <= 1440, `${count} ticket branches fit desktop width`);
     assert.equal(L.nodes.find(n => n.id === HUMAN).x, L.centerX, 'Jay is horizontally centred');
     assert.equal(L.nodes.filter(n => n.seat).every(n => n.radius === L.circleR), true);
@@ -295,7 +303,8 @@ test('circle topology handles zero, one, two, and six stable ticket branches plu
     const again = after.nodes.find(n => n.id === node.id);
     assert.deepEqual([again.x, again.y], [node.x, node.y]);
   }
-  assert.equal(STAGE_COLORS.plan, '#7c3aed');
+    assert.equal(STAGE_COLORS.plan, '#7c3aed');
+    assert.deepEqual(COMM_COLORS, { ticket: '#38bdf8', message: '#a78bfa' });
   assert.notEqual(circleCurve({ x: 1, y: 1, radius: 20 }, { x: 200, y: 100, radius: 20 }), circleCurve({ x: 200, y: 100, radius: 20 }, { x: 1, y: 1, radius: 20 }, true));
 });
 
