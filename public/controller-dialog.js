@@ -13,13 +13,15 @@ function field(f) {
 }
 
 /** `actions`: [{id, label, tone?: go|stop, free?: true skips required fields}]. The first is the default. */
-export function ask({ title, text = '', message = '', rows = null, fields = [], actions = [] }) {
+export function ask({ title, text = '', message = '', rows = null, items = null, fields = [], actions = [] }) {
   const d = document.createElement('dialog');
   d.className = 'form';
   d.setAttribute('aria-labelledby', 'ask-title');
+  const whoLabel = w => (w === 'user' ? 'Sent to it' : w === 'error' ? 'Error' : 'Its reply');
   d.innerHTML = `<form method="dialog"><h2 id="ask-title">${h(title)}</h2>${text ? `<p>${h(text)}</p>` : ''}
     ${message ? `<div class="inbox-body" role="region" aria-label="Message" tabindex="0">${h(message)}</div>` : ''}
-    ${rows ? `<div class="talk" tabindex="0">${rows.map(r => `<div data-who="${h(r.who)}"><b>${r.who === 'user' ? 'Sent to it' : 'Its reply'}</b><p>${h(r.text)}</p></div>`).join('') || '<p>Nothing here yet.</p>'}</div>` : ''}
+    ${rows ? `<div class="talk" tabindex="0">${rows.map(r => `<div data-who="${h(r.who)}"><b>${r.label ? h(r.label) : whoLabel(r.who)}</b><p>${h(r.text)}</p></div>`).join('') || '<p>Nothing here yet.</p>'}</div>` : ''}
+    ${items ? `<div class="inbox-drawer" role="region" aria-label="Items">${items.map(it => `<button type="button" class="drawer-row" data-pick-need="${h(it.id)}"><span class="pill ${it.tone || 'warn'}">${h(it.who)}</span><span class="drawer-text">${h(it.reason)}</span><span class="drawer-age">${h(it.age || '')}</span></button>`).join('') || '<p>None.</p>'}</div>` : ''}
     ${fields.map(field).join('')}
     <div class="acts">${actions.map(a => `<button class="key ${a.tone || ''}" value="${a.id}" ${a.free ? 'formnovalidate' : ''}>${h(a.label)}</button>`).join('')}<button class="key" value="" formnovalidate>${actions.length ? 'Cancel' : 'Close'}</button></div></form>`;
   document.body.append(d);
@@ -27,11 +29,19 @@ export function ask({ title, text = '', message = '', rows = null, fields = [], 
   d.showModal();
   const talk = d.querySelector('.talk');
   if (talk) talk.scrollTop = talk.scrollHeight;
+  let picked = null;
+  if (items) {
+    d.addEventListener('click', e => {
+      const btn = e.target.closest?.('[data-pick-need]');
+      if (btn) { picked = btn.dataset.pickNeed; d.close('pick'); }
+    });
+  }
   return new Promise(resolve => d.addEventListener('close', () => {
     const form = d.querySelector('form'), values = Object.fromEntries(fields.map(f => [f.id, f.type === 'file' ? form.elements[f.id].files[0] || null : form.elements[f.id].value.trim()]));
     d.remove();
     const target = backId ? document.getElementById(backId) : (backFocus ? document.querySelector(`[data-focus="${CSS.escape(backFocus)}"]`) : null);
     target?.focus();
+    if (d.returnValue === 'pick' && picked) return resolve({ action: 'pick', id: picked, values });
     resolve(d.returnValue ? { action: d.returnValue, values } : null);
   }, { once: true }));
 }

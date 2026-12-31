@@ -54,10 +54,26 @@ export async function send(request, fetchImpl = fetch) {
 export const launchOf = body => body?.launch_id || body?.data?.launch_id || null;
 export const FINAL = ['done', 'failed', 'aborted', 'timeout'];
 
-/** Messages of a session as plain rows, oldest first. Lanes store text differently. */
+const errorText = (err, fallback = 'Turn failed') => {
+  if (!err) return fallback;
+  if (typeof err === 'string') return err;
+  const kind = err.type || err.code || err.name || '';
+  const msg = err.message || err.error || err.data?.message || '';
+  return [kind, msg].filter(Boolean).join(': ') || fallback;
+};
+
+/** Messages of a session as plain rows, oldest first. Lanes store text differently, and failed turns stay visible. */
 export function transcript(list) {
-  return (list || []).map(m => ({
-    who: m.role || m.type || 'message',
-    text: m.text || (Array.isArray(m.content) ? m.content.filter(p => p.type === 'text').map(p => p.text).join('\n') : ''),
-  })).filter(m => m.text && ['user', 'assistant'].includes(m.who)).reverse();
+  return (list || []).map(m => {
+    const rawWho = m.role || m.type || 'message';
+    const text = m.text || (Array.isArray(m.content) ? m.content.filter(p => p.type === 'text').map(p => p.text).join('\n') : '');
+    if (rawWho === 'idle' && (m.outcome === 'failed' || m.error)) {
+      return { who: 'error', text: errorText(m.error, 'Turn ended with a failure.'), at: m.time?.created || 0 };
+    }
+    if ((m.failed || m.error) && ['user', 'assistant'].includes(rawWho)) {
+      return { who: 'error', text: text ? `${errorText(m.error, 'Failed turn')} — partial output:\n${text}` : errorText(m.error, 'Turn failed with no text output.'), at: m.time?.created || 0 };
+    }
+    if (!text || !['user', 'assistant'].includes(rawWho)) return null;
+    return { who: rawWho, text, ...(m.time?.created ? { at: m.time.created } : {}) };
+  }).filter(Boolean).reverse();
 }

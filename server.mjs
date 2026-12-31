@@ -33,6 +33,11 @@ export const ROUTES = new Map([
   ['/api/workspaces', '/workspaces'],
   ['/api/roles', '/roles'],
   ['/api/inbox', '/agents/human-supervisor/inbox'],
+  ['/api/launches', '/launches'],
+  ['/api/work-log', '/work-log?limit=200'],
+  ['/api/limits', '/limits'],
+  ['/api/sessions-active', '/sessions?active=true'],
+  ['/api/events-recent', '/events/recent?limit=400'],
 ]);
 // Agent pictures: a plain file name only, so nothing else can be reached through it.
 const AVATAR = /^\/avatars\/[A-Za-z0-9][\w-]{0,63}\.(?:jpe?g|png|webp)$/;
@@ -44,6 +49,7 @@ const onlyModel = ({ set }) => (set && typeof set === 'object' && Object.keys(se
 const READS = [
   route('GET', '/api/launches/:n', '/launches/$1'),
   route('GET', '/api/agents/:n/profile', '/agents/$1/profile'),
+  route('GET', '/api/agents/:n/inbox', '/agents/$1/inbox'),
   route('GET', '/api/sessions/:n/messages', '/sessions/$1/messages?limit=20&order=desc'),
 ];
 /** Every write the page can make, with the only fields it may send. Anything else is refused here. */
@@ -107,6 +113,7 @@ export function createController({
   fleetUrl,
   timeoutMs = 10_000,
   writeTimeoutMs = 60_000,
+  readOnly = false,
   notify,
   notifyStatePath,
   notifyIntervalMs = 0,
@@ -115,6 +122,7 @@ export function createController({
   notifyLog = console.error,
 } = {}) {
   const fleet = fleetOrigin(fleetUrl);
+  const sseAbort = new Set();
   const json = (res, status, body) => {
     res.writeHead(status, { ...SECURITY, 'content-type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(body));
@@ -157,6 +165,51 @@ export function createController({
     }
   }
 
+  async function relayEvents(req, res) {
+    const q = new URL(req.url, 'http://127.0.0.1').searchParams;
+    const since = /^\d+$/.test(q.get('since') || '') ? `?since=${q.get('since')}` : '';
+    const ac = new AbortController();
+    sseAbort.add(ac);
+    const connectTimer = setTimeout(() => ac.abort(new Error('timeout')), timeoutMs);
+    const cleanup = () => {
+      clearTimeout(connectTimer);
+      sseAbort.delete(ac);
+      ac.abort();
+    };
+    req.on('close', cleanup);
+    try {
+      const r = await fetch(`${fleet}/events${since}`, {
+        signal: ac.signal,
+        redirect: 'error',
+        headers: { accept: 'text/event-stream' },
+      });
+      clearTimeout(connectTimer);
+      if (!r.ok || !r.body) {
+        sseAbort.delete(ac);
+        return json(res, r.status || 502, { error: `events stream HTTP ${r.status || 502}` });
+      }
+      res.writeHead(200, {
+        ...SECURITY,
+        'content-type': 'text/event-stream; charset=utf-8',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      });
+      const reader = r.body.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!res.destroyed) res.write(value);
+      }
+      if (!res.writableEnded) res.end();
+    } catch {
+      if (!res.headersSent) json(res, 502, { error: 'fleet-api events stream unavailable', code: 'FLEET_OFFLINE' });
+      else if (!res.writableEnded) res.end();
+    } finally {
+      clearTimeout(connectTimer);
+      sseAbort.delete(ac);
+    }
+  }
+
   const server = http.createServer(async (req, res) => {
     // Loopback hosts only, so a hostile page cannot reach this through DNS rebinding.
     if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host || '')) return json(res, 403, { error: 'unexpected host' });
@@ -164,6 +217,7 @@ export function createController({
     if (req.method !== 'GET') {
       const write = match(WRITES, req.method, pathname);
       if (!write) return json(res, 405, { error: 'not something the controller can do' });
+      if (readOnly) { res.setHeader('connection', 'close'); return json(res, 403, { error: 'Read-only mode: live agents cannot be changed from here' }); }
       if (req.method === 'DELETE') {
         const err = await verifyInboxDelete(req, pathname);
         if (err) { res.setHeader('connection', 'close'); return json(res, err.status, { error: err.error }); }
@@ -174,6 +228,9 @@ export function createController({
       catch (e) { res.setHeader('connection', 'close'); return json(res, e.status || 400, { error: e.message }); }
       return relay(res, write.path, writeTimeoutMs, { method: req.method, headers: { 'content-type': 'application/json' }, body });
     }
+
+    if (pathname === '/controller-meta') return json(res, 200, { readOnly: Boolean(readOnly) });
+    if (pathname === '/api/events') return relayEvents(req, res);
 
     const file = FILES.get(pathname);
     if (file) {
@@ -210,15 +267,17 @@ export function createController({
     }
   }
 
+  server.on('close', () => { for (const ac of sseAbort) ac.abort(); sseAbort.clear(); });
   return server;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.FLEET_CONTROLLER_PORT) || 8880;
   const fleetUrl = process.env.FLEET_API_URL || undefined;
+  const readOnly = process.env.FLEET_CONTROLLER_READONLY === '1';
   const notifyIntervalMs = Number(process.env.FLEET_CONTROLLER_NOTIFY_MS) || 15_000;
   const notifyStatePath = process.env.FLEET_CONTROLLER_NOTIFY_STATE || undefined;
-  createController({ fleetUrl, notifyIntervalMs, notifyStatePath }).listen(port, '127.0.0.1', () => {
-    console.log(`Fleet Controller http://127.0.0.1:${port} -> fleet-api ${fleetOrigin(fleetUrl)}`);
+  createController({ fleetUrl, readOnly, notifyIntervalMs, notifyStatePath }).listen(port, '127.0.0.1', () => {
+    console.log(`Fleet Controller${readOnly ? ' (read-only)' : ''} http://127.0.0.1:${port} -> fleet-api ${fleetOrigin(fleetUrl)}`);
   });
 }

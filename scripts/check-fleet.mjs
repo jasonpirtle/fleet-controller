@@ -17,6 +17,11 @@ export const CONTRACT = {
   '/roles': ['version', 'data'],
   '/handshakes?limit=200': ['msg_id', 'sender', 'recipient', 'topic', 'state', 'created_at'],
   '/agents/human-supervisor/inbox': ['id', 'time', 'payload'],
+  '/launches': ['id', 'agent', 'state'],
+  '/work-log?limit=200': ['item_id', 'status'],
+  '/limits': ['provider', 'window'],
+  '/sessions?active=true': ['id', 'state'],
+  '/events/recent?limit=400': ['head', 'events'],
 };
 
 /** Problems with one reply, as text. Empty means it matches. */
@@ -27,7 +32,7 @@ export function problems(route, status, body) {
   if (route === '/agents/human-supervisor/inbox' && (typeof body?.session_id !== 'string' || !body.session_id)) {
     return ['missing field: session_id'];
   }
-  const single = ['/health', '/roles'].includes(route);
+  const single = ['/health', '/roles', '/events/recent?limit=400'].includes(route);
   if (!single && !Array.isArray(body?.data)) return ['data is not a list'];
   const rows = single ? [body ?? {}] : body.data;
   return [...new Set(rows.flatMap(row => keys.filter(k => !(k in row))))].map(k => `missing field: ${k}`);

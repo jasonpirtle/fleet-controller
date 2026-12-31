@@ -210,7 +210,7 @@ test('shows Jay, Needs Jay, each agent job, handles an agent with no role, escap
   const dlg = dialogs.at(-1);
   assert.ok(dlg.innerHTML.includes('Message from claude (senior engineer)'));
   dlg.submit('answer', { text: 'Ship it' });
-  await waitFor(() => writes.length >= 1);
+  await waitFor(() => writes.length >= 1 && get('said').textContent.includes('Answer claude: done'));
   assert.deepEqual(writes[0], ['POST', '/agents/claude/inbox', { text: 'Ship it', from: 'human-supervisor', track: true }]);
   assert.ok(reads.includes('/agents/human-supervisor/inbox'));
 
