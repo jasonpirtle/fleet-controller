@@ -323,6 +323,7 @@ function drawBoard(now) {
 }
 
 function drawTopology() {
+  const canvas = $('topo'), scrollTop = canvas.scrollTop, scrollLeft = canvas.scrollLeft;
   put($('topo-agent-filters'), agentFilterControls('topology', view.all, view.links, Date.now(), view.d));
   put($('topo-chips'), chips('topo', [['all', 'All flows'], ['ticket', '<span class="dot info"></span>Tickets'], ['msg', '<span class="dot msg"></span>Messages']]) + (SAMPLE ? '<button type="button" class="chip primary" id="simulate">Simulate a hand-off</button>' : ''));
   if (filter.show === 'project' && !view.shown.length) {
@@ -330,16 +331,16 @@ function drawTopology() {
     return;
   }
   const links = view.links.filter(l => filter.topo === 'all' || kindOf(l) === filter.topo);
-  const box = $('topo').getBoundingClientRect();
-  const L = layout(view.shown, { minHeight: box.width ? box.height / box.width * SIZE.width : 0 }), places = new Map(L.nodes.map(n => [n.id, n]));
+  const box = canvas.getBoundingClientRect();
+  const L = layout(view.shown, { minWidth: canvas.clientWidth || box.width, minHeight: canvas.clientHeight || box.height }), places = new Map(L.nodes.map(n => [n.id, n]));
   const touches = l => l.from === selected || l.to === selected, near = new Set([selected, ...links.filter(touches).flatMap(l => [l.from, l.to])]), taken = [];
   const edges = links.map(l => {
     const a = places.get(l.from), b = places.get(l.to);
     if (!a || !b) return '';
-    const c = curve(a, b, l.kind, { others: L.nodes.filter(n => n !== a && n !== b), height: L.height, taken }), kind = kindOf(l);
+    const c = curve(a, b, l.kind, { others: L.nodes.filter(n => n !== a && n !== b), width: L.width, height: L.height, taken }), kind = kindOf(l);
     return { hot: touches(l), html: `<path class="t-edge ${kind}${kind === 'msg' ? ' dash' : ''}${touches(l) ? ' hot' : ' dim'}" data-key="${h(l.key)}" d="${c.d}" marker-end="url(#ar-${kind})"><title>${h(`${labelOf(l.from)} to ${labelOf(l.to)}: ${l.text}`)}</title></path>` };
   }).filter(Boolean).sort((a, b) => a.hot - b.hot);
-  put($('topo'), `<svg viewBox="0 0 ${L.width} ${L.height}" role="group" aria-label="Agents and the work moving between them"><defs>${[['ticket', '#38bdf8'], ['msg', '#a78bfa']].map(([k, c]) => `<marker id="ar-${k}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1.3 8.8 5 0 8.7z" fill="${c}"/></marker>`).join('')}</defs>
+  put(canvas, `<svg viewBox="0 0 ${L.width} ${L.height}" id="topoSvg" width="${L.width}" height="${L.height}" role="group" aria-label="Agents and the work moving between them"><defs>${[['ticket', '#38bdf8'], ['msg', '#a78bfa']].map(([k, c]) => `<marker id="ar-${k}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1.3 8.8 5 0 8.7z" fill="${c}"/></marker>`).join('')}</defs>
     ${L.columns.map(c => `<text class="t-col" x="${c.x}" y="26">${c.name}</text>`).join('')}<g id="edges">${edges.map(e => e.html).join('')}</g>
     ${L.nodes.map(n => {
       const x = n.x - SIZE.w / 2, y = n.y - SIZE.h / 2, you = n.state === 'you', c = you ? null : condition(n);
@@ -361,7 +362,9 @@ function drawTopology() {
         ${n.blocked ? `<rect class="t-bar" x="${x + 3}" y="${y + 9}" width="4.5" height="${SIZE.h - 18}" rx="2"/><g transform="translate(${x + 10} ${top - 12})">${STOP_SIGN}</g>`
           : `<circle cx="${x + 16}" cy="${top - 5}" r="4" fill="${you ? '#eef1f6' : c ? (c.tone === 'crit' ? '#ef4444' : '#f59e0b') : n.working ? '#38bdf8' : '#22c55e'}"/>`}
         <text class="t-name" x="${x + 27}" y="${top}">${h(name)}</text>${project ? `<text class="t-project" x="${x + 14}" y="${n.y - 1}">${h(project)}</text>` : job ? `<text class="t-job" x="${x + 14}" y="${jobY}">${h(job)}</text>` : ''}${says.map((t, i) => `<text class="t-sub" x="${x + 14}" y="${subY(i)}">${h(t)}</text>`).join('')}</g>`;
-    }).join('')}</svg>`);
+     }).join('')}</svg>`);
+  canvas.scrollTop = scrollTop;
+  canvas.scrollLeft = scrollLeft;
 }
 
 const clock = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -1014,7 +1017,22 @@ async function openInboxHistory() {
   if (res?.action === 'pick' && res.id) handle(res.id);
 }
 
-function pick(id) { if (view.all.some(s => s.id === id)) { selected = id; if (!SAMPLE && !agentNow(id)?.seat) enrichLiveDetails(Date.now()).then(() => draw()); draw(); } }
+function pick(id) {
+  if (!view.all.some(s => s.id === id)) return;
+  selected = id;
+  if (!SAMPLE && !agentNow(id)?.seat) enrichLiveDetails(Date.now()).then(() => draw());
+  draw();
+  if (page === 'topology') {
+    const area = $('topo'), node = [...area.querySelectorAll('.t-node[data-agent]')].find(el => el.dataset.agent === id);
+    if (node) {
+      const frame = area.getBoundingClientRect(), bounds = node.getBoundingClientRect();
+      if (bounds.top < frame.top) area.scrollTop -= frame.top - bounds.top;
+      else if (bounds.bottom > frame.bottom) area.scrollTop += bounds.bottom - frame.bottom;
+      if (bounds.left < frame.left) area.scrollLeft -= frame.left - bounds.left;
+      else if (bounds.right > frame.right) area.scrollLeft += bounds.right - frame.right;
+    }
+  }
+}
 function show(name) { page = name; history.replaceState(null, '', `#${name}`); draw(); }
 const SEAT_ACTIONS = new Set(['stop', 'read']);
 const act = id => { const s = agentNow(selected); if (s && DO[id] && (!s.seat || SEAT_ACTIONS.has(id))) DO[id](s); };
@@ -1074,7 +1092,9 @@ document.addEventListener('click', e => {
   if (on('#quota-strip')) return openQuotaModal();
   if (row) return choose(Number(row.dataset.row));
   if (chip) {
+    const changingAgentFilter = chip.dataset.filter === 'show' && filter.show !== chip.dataset.value;
     filter[chip.dataset.filter] = chip.dataset.value;
+    if (changingAgentFilter) $('topo').scrollTop = $('topo').scrollLeft = 0;
     if (chip.dataset.filter === 'show') rememberAgentFilter();
     return draw();
   }
@@ -1093,6 +1113,7 @@ document.addEventListener('change', e => {
   if (!project) return;
   filter.project = project.value;
   filter.show = 'project';
+  $('topo').scrollTop = $('topo').scrollLeft = 0;
   rememberAgentFilter();
   draw();
 });

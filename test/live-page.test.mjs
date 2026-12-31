@@ -267,6 +267,8 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.match(get('tally').textContent, /^5 working/);
   on.keydown({ key: '2', target: {}, preventDefault() {} });
   assert.ok(get('topo').innerHTML.includes('<svg viewBox='));
+  assert.match(get('topo').innerHTML, /<svg viewBox="0 0 1060 \d+" id="topoSvg" width="1060" height="\d+"/);
+  assert.match(get('topo').innerHTML, /<rect class="t-box"[^>]*width="185" height="82"/);
   for (const [seat, workspace] of [[appSeat, 'app'], [docsSeat, longWorkspace], [nextSeat, 'next']]) {
     const html = topologyNode(seat);
     assert.ok(html.includes(`data-agent="${seat}"`));

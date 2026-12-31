@@ -702,43 +702,44 @@ export function active(list, links, now) {
   return list.filter(s => seen.has(s.id) || s.state === 'working' || isTrouble(s.state) || (s.lastAt && now - s.lastAt < DAY_MS));
 }
 
-export const SIZE = { width: 1060, w: 174, h: 72, top: 40, row: 102 };
+export const SIZE = { width: 1060, w: 185, h: 82, top: 40, row: 102 };
 /** Fixed places for a set of stations. The person sits above Plan, where requests start. */
-export function layout(list, { person = true, minHeight = 0 } = {}) {
+export function layout(list, { person = true, minWidth = SIZE.width, minHeight = 0 } = {}) {
   const cols = COLUMNS.map(c => ({ ...c, items: list.filter(s => s.column === c.id) }));
   if (person) cols[0].items = [{ id: HUMAN, name: HUMAN_NAME, role: null, job: null, column: 'plan', state: 'you' }, ...cols[0].items];
   const used = cols.filter(c => c.items.length);
+  const width = Math.max(SIZE.width, Math.round(minWidth || 0));
   const most = Math.max(3, ...used.map(c => c.items.length));
   const height = Math.max(SIZE.top + most * SIZE.row, Math.round(minHeight));
-  const step = SIZE.width / Math.max(1, used.length);
+  const step = width / Math.max(1, used.length);
   const nodes = [];
   used.forEach((c, i) => {
     c.x = step * (i + 0.5);
     const free = (height - SIZE.top) / c.items.length;
     c.items.forEach((s, j) => nodes.push({ ...s, x: c.x, y: SIZE.top + free * (j + 0.5) }));
   });
-  return { nodes, columns: used.map(({ id, name, x }) => ({ id, name, x })), width: SIZE.width, height };
+  return { nodes, columns: used.map(({ id, name, x }) => ({ id, name, x })), width, height };
 }
 
 /** How much of a curve runs through stations it does not belong to (their edges included). */
-function crossings(a, b, cx, cy, { others, height, taken }) {
+function crossings(a, b, cx, cy, { others, width, height, taken }) {
   // Two lines bent through the same point would lie on top of each other.
   let hits = taken.some(c => Math.hypot(c.x - cx, c.y - cy) < 45) ? 12 : 0;
   for (let t = 0.04; t < 1; t += 0.04) {
     const x = (1 - t) ** 2 * a.x + 2 * t * (1 - t) * cx + t * t * b.x, y = (1 - t) ** 2 * a.y + 2 * t * (1 - t) * cy + t * t * b.y;
-    if (y < 34 || y > height - 12 || x < 12 || x > SIZE.width - 12) hits += 3; // over the column names, or off the map
+    if (y < 34 || y > height - 12 || x < 12 || x > width - 12) hits += 3; // over the column names, or off the map
     for (const o of others) if (Math.abs(x - o.x) < SIZE.w / 2 + 6 && Math.abs(y - o.y) < SIZE.h / 2 + 6) hits += 1;
   }
   return hits;
 }
 
 /** A curved path between two stations, rim to rim, bowed to miss `others`, the map's edges and the bends in `taken`. */
-export function curve(a, b, kind = 'ticket', { others = [], height = Infinity, taken = [] } = {}) {
+export function curve(a, b, kind = 'ticket', { others = [], width = SIZE.width, height = Infinity, taken = [] } = {}) {
   const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
   const bow = Math.min(90, d * 0.16) * (kind === 'message' ? 1.7 : 1) + 8;
   const tries = [1, 1.8, -1, -1.8, 0.3, 2.8, -2.8, 4, -4].map(k => {
     const x = (a.x + b.x) / 2 + (dy / d) * bow * k, y = (a.y + b.y) / 2 - (dx / d) * bow * k;
-    return { x, y, hits: crossings(a, b, x, y, { others, height, taken }) };
+    return { x, y, hits: crossings(a, b, x, y, { others, width, height, taken }) };
   });
   const { x: cx, y: cy } = tries.reduce((best, c) => (c.hits < best.hits ? c : best));
   taken.push({ x: cx, y: cy });
