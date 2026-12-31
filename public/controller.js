@@ -650,7 +650,7 @@ function putInspectorFeed(html) {
   const feed = $('insp-feed');
   const oldLog = feed.querySelector('.insp-session-log');
   const oldInput = feed.querySelector('[data-inspector-message-input]');
-  let restoreFocus = restoreInspectorDraftFocus;
+  let restoreFocus = restoreInspectorDraftFocus && inspectorDrafts.get(selected)?.restoreFocus;
   if (oldInput) {
     const id = oldInput.dataset.inspectorMessageInput;
     if (inspectorClearDrafts.delete(id)) restoreFocus = false;
@@ -665,7 +665,10 @@ function putInspectorFeed(html) {
   }
   const top = oldLog?.scrollTop || 0;
   const following = oldLog ? oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight < 80 : true;
+  // put() can refocus the replacement textarea before its value and saved selection are restored.
+  const savedDrafts = new Map([...inspectorDrafts].map(([id, draft]) => [id, { ...draft }]));
   put(feed, html);
+  for (const [id, draft] of savedDrafts) inspectorDrafts.set(id, draft);
   const log = feed.querySelector('.insp-session-log');
   if (log) {
     const sameSession = oldLog && oldLog.dataset?.sessionId === log.dataset?.sessionId;
@@ -674,18 +677,23 @@ function putInspectorFeed(html) {
   const input = feed.querySelector('[data-inspector-message-input]');
   const draft = input && inspectorDrafts.get(input.dataset.inspectorMessageInput);
   if (input && draft) {
+    const shouldFocus = draft.focused || restoreFocus;
+    if (shouldFocus && document.activeElement !== input) input.focus({ preventScroll: true });
     input.value = draft.text || '';
-    if (draft.focused || restoreFocus) {
+    if (shouldFocus) {
       if (restoreFocus) {
         draft.restoreFocus = false;
-        restoreInspectorDraftFocus = false;
       }
-      input.focus({ preventScroll: true });
       input.setSelectionRange?.(draft.start ?? input.value.length, draft.end ?? input.value.length);
+      inspectorDrafts.set(input.dataset.inspectorMessageInput, {
+        ...draft, text: input.value, start: input.selectionStart, end: input.selectionEnd,
+        focused: true, restoreFocus: false,
+      });
     }
   } else if (input && inspectorClearDrafts.delete(input.dataset.inspectorMessageInput)) {
     input.value = '';
   }
+  restoreInspectorDraftFocus = false;
 }
 
 function inspectorMessageForm(s) {
@@ -1397,7 +1405,6 @@ document.addEventListener('click', e => {
     inspectorTab = openingSession ? 'session' : 'overview';
     localStorage.setItem('fleet-controller-inspector-tab', inspectorTab);
     draw();
-    restoreInspectorDraftFocus = false;
     return;
   }
   const stopSessionButton = on('[data-stop-session]');
