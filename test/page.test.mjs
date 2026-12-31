@@ -8,7 +8,7 @@ const element = () => {
   const el = {
     dataset: {}, style: {}, innerHTML: '', textContent: '', scrollTop: 0, returnValue: '',
     classList: { add() {}, remove() {}, toggle() {} },
-    contains: () => false, querySelector: () => null, querySelectorAll: () => [], setAttribute() {},
+    contains: () => false, querySelector: () => null, querySelectorAll: () => [], _attrs: {}, setAttribute(name, value) { this._attrs[name] = value; }, getAttribute(name) { return this._attrs[name] ?? null; },
     addEventListener(type, fn) { (el._listeners[type] ||= []).push(fn); },
     showModal() {}, remove() {}, focus() {},
     getBoundingClientRect: () => ({ width: 1000, height: 600 }),
@@ -28,7 +28,7 @@ const fakes = {
     title: '', activeElement: null, hidden: false, getElementById: get, querySelector: () => null, querySelectorAll: () => [],
     addEventListener: (type, f) => { on[type] = f; }, createElement: element, body: { append: d => dialogs.push(d) },
   },
-  location: { search: '?sample', hash: '' }, history: { replaceState() {} }, localStorage: { getItem: () => null, setItem() {} },
+  location: { search: '?sample', hash: '', href: 'http://localhost/?sample', assigned: '', assign(url) { this.assigned = url; } }, history: { replaceState() {} }, localStorage: { getItem: () => null, setItem() {} },
   matchMedia: q => ({ matches: q.includes('reduced-motion') }), addEventListener() {},
   fetch: () => { throw new Error('sample mode must not call fetch'); },
 };
@@ -43,6 +43,9 @@ const label = html => html.match(/aria-label="([^"]*)"/)[1];
 const has = (html, ...words) => words.map(w => html.includes(w));
 
 test('a card and a node show working, blocked, or both, in words and in signs', () => {
+  assert.match(get('test-banner').textContent, /TEST MODE/);
+  assert.equal(get('test-banner').hidden, false);
+  assert.equal(get('test-mode').getAttribute('aria-checked'), 'true');
   const want = { anvil: [true, false], agy: [true, false], wire: [false, true], forge: [true, true], 'opencode-pm': [false, false] };
   for (const [view, find, outline] of [['1', card, 'is-working'], ['2', node, ' working']]) {
     press(view);
@@ -56,6 +59,14 @@ test('a card and a node show working, blocked, or both, in words and in signs', 
   }
   press('1');
   assert.match(get('tally').textContent, /^4 working/);
+});
+
+test('Test mode is switchable from the header and Ctrl K palette', () => {
+  on.click({ target: { closest: sel => sel === '#test-mode' ? {} : null } });
+  assert.equal(fakes.location.assigned, '/');
+  fakes.location.assigned = '';
+  on.click({ target: { closest: sel => sel === '#open-palette' ? {} : null } });
+  assert.ok(get('palette-list').innerHTML.includes('Turn off Test mode'));
 });
 
 test('an agent that is both keeps every sign when selected, and its controls treat it as working', () => {
