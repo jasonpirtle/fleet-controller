@@ -360,7 +360,7 @@ test('real page drops Simulate gaps, keeps controls working, attributes agy even
   on.keydown({ key: 'j', target: {}, preventDefault() {} });
   on.keydown({ key: 'c', target: {}, preventDefault() {} });
   dialogs.at(-1).submit('clear');
-  await waitFor(() => writes.length >= 1);
+  await waitFor(() => writes.length >= 1 && get('said').textContent.includes(': done'));
   assert.equal(writes[0][0], 'POST');
   assert.match(writes[0][1], /^\/agents\/[^/]+\/inbox\/clear$/);
 });
