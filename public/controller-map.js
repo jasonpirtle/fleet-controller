@@ -82,6 +82,29 @@ export const COLUMNS = [
 const columnOf = role => (COLUMNS.find(c => c.roles.includes(role)) || COLUMNS.at(-1)).id;
 const ms = t => (typeof t === 'number' ? t : Date.parse(t) || 0);
 const firstLine = text => String(text ?? '').trim().split('\n')[0].slice(0, 120);
+const TICKET_SEATS = new Set(COLUMNS.flatMap(column => column.roles));
+
+/** Ticket seats are per ticket/workspace, not named fleet agents. */
+export function ticketSeats(tickets = [], agents = []) {
+  const names = new Set(agents.map(a => a.agent));
+  return tickets.flatMap(t => {
+    const hop = t.hops?.at(-1);
+    if (t.state !== 'open' || hop?.state !== 'running' || !TICKET_SEATS.has(hop.agent) || names.has(hop.agent)) return [];
+    const workspace = String(t.workspace || 'Unknown project');
+    const id = `seat:${encodeURIComponent(workspace)}:${encodeURIComponent(t.id)}`;
+    const at = ms(hop.started);
+    return [{
+      id, name: hop.agent, role: null, job: jobOf(hop.agent), column: columnOf(hop.agent),
+      seat: true, workspace, stage: hop.stage || t.stage || 'unknown stage',
+      model: hop.model || 'unknown model', lane: '', session: hop.session_id || null,
+      ticket: String(t.id), request: firstLine(t.request), state: 'working', working: true, blocked: false,
+      on: true, hasRole: false, avatar: null, tokens: null, tokensKnown: false, limit: 150_000,
+      today: null, lastAt: at, activityAt: at, issue: null, recentFailures: [], activeCount: 1,
+      queuedCount: 0, cwd: null,
+      nowDoing: { label: `${t.id}: ${firstLine(t.request)}`, at, cwd: null },
+    }];
+  });
+}
 
 export function ago(at, now) {
   if (!at) return 'no activity yet';
@@ -264,7 +287,7 @@ export function stations({
   const blockedOn = new Map(tickets.filter(t => t.state === 'blocked').map(t => [t.hops?.at(-1)?.agent, t]));
   const runningTicketByAgent = new Map(tickets.filter(t => t.state === 'open' && t.hops?.at(-1)?.state === 'running').map(t => [t.hops.at(-1).agent, t]));
 
-  return agents.filter(a => a.agent !== HUMAN).map(a => {
+  const named = agents.filter(a => a.agent !== HUMAN).map(a => {
     const rows = context.filter(c => c.agent === a.agent);
     const activeRows = activeByAgent.get(a.agent) || [];
     const workingActive = activeRows.find(x => x.state === 'working') || null;
@@ -415,6 +438,7 @@ export function stations({
       cwd: dirCwd,
     };
   });
+  return [...named, ...ticketSeats(tickets, agents)];
 }
 
 /** Every hand-off, newest first: ticket stages (solid) and agent messages (dashed). */

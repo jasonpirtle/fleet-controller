@@ -87,8 +87,9 @@ const bar = pct => (pct === null
   ? '<div class="bar-track unknown" title="Context token count not yet known"><div class="bar-cap" title="The limit"></div></div>'
   : `<div class="bar-track"><div class="bar-fill" data-width="${Math.min(pct * 0.88, 100)}" data-color="${pct >= 100 ? '#ef4444' : pct >= 80 ? '#f59e0b' : '#6366f1'}"></div><div class="bar-cap" title="The limit"></div></div>`);
 const face = (s, cls) => (picture(s.avatar) ? `<div class="${cls}" data-picture="${h(s.avatar)}"></div>` : `<div class="${cls}" data-color="${colorOf(s.role)}" aria-hidden="true">${h(initials(s.name))}</div>`);
-const nameOf = id => (id === HUMAN ? HUMAN_NAME : id);
-const jobFor = id => (id === HUMAN ? null : agentNow(id)?.job ?? null);
+const stationOf = id => view?.all.find(s => s.id === id);
+const nameOf = id => (id === HUMAN ? HUMAN_NAME : stationOf(id)?.seat ? `${stationOf(id).name} · ${stationOf(id).workspace}` : id);
+const jobFor = id => (id === HUMAN ? null : stationOf(id)?.job ?? null);
 const labelOf = id => {
   if (id === HUMAN) return HUMAN_NAME;
   const job = jobFor(id);
@@ -246,9 +247,11 @@ function card(s, near, now) {
       ? `<p class="card-now"><span class="now-tag">${h(shortDir(s.nowDoing.cwd) || 'Now')}</span> ${h(s.nowDoing.label)}${s.nowDoing.at ? ` · ${h(ago(s.nowDoing.at, now))}` : ''}</p>`
       : `<p class="card-snippet">${h(last ? last.text : 'No hand-offs yet.')}</p>`;
   const ctxText = pct === null ? 'unknown' : `${pct}%${pct >= 100 ? ' · over limit' : ''}`;
-  return `<article class="card${s.id === selected ? ' selected' : ''}${near.has(s.id) || c || s.working ? '' : ' dim'}${c?.tone === 'crit' ? ' is-crit' : ''}${s.working ? ' is-working' : ''}${s.blocked ? ' is-blocked' : ''}" role="button" tabindex="0" data-agent="${h(s.id)}" data-focus="card-${h(s.id)}" aria-pressed="${s.id === selected}" aria-label="${h([s.name, s.job, spoken(s), pct === null ? 'context unknown' : `${pct}% of context used`].filter(Boolean).join(', '))}">
+  const spokenLabel = [s.name, s.job, spoken(s), s.seat ? `${s.workspace}, ${s.stage}, ${s.ticket}` : null, pct === null ? 'context unknown' : `${pct}% of context used`].filter(Boolean).join(', ');
+  return `<article class="card${s.id === selected ? ' selected' : ''}${near.has(s.id) || c || s.working ? '' : ' dim'}${c?.tone === 'crit' ? ' is-crit' : ''}${s.working ? ' is-working' : ''}${s.blocked ? ' is-blocked' : ''}" role="button" tabindex="0" data-agent="${h(s.id)}" data-focus="card-${h(s.id)}" aria-pressed="${s.id === selected}" aria-label="${h(spokenLabel)}">
     <div class="card-top"><div class="card-id">${face(s, 'avatar')}<div><div class="card-name-row"><span class="card-name" title="${h(s.name)}">${h(s.name)}</span>${s.job ? ` <span class="agent-job" title="${h(s.job)}">${h(s.job)}</span>` : ''}</div><div class="card-role">${h(modelOf(s))}</div></div></div></div>
     <div class="card-badges">${pills(s)}${extraBadges}<span class="age">${actAge ? h(ago(actAge, now)) : ''}</span>${s.ticket ? `<span class="pill neutral mono" title="${h(s.ticket)}">${h(s.ticket.slice(0, 16))}${s.ticket.length > 16 ? '…' : ''}</span>` : ''}</div>
+    ${s.seat ? `<p class="card-seat-meta"><span>Project:</span> ${h(s.workspace)} · <span>Stage:</span> ${h(s.stage)}</p>` : ''}
     ${body}
     <div class="mini-ctx"><div class="mini-ctx-meta${pct !== null && pct >= 100 ? ' crit' : ''}"><span>Context</span><span>${ctxText}</span></div>${bar(pct)}</div>
     <div class="card-links"><span title="${last ? h(labelOf(last.from)) : ''}">${last ? `← ${partyInline(last.from)}` : ''}</span><span title="${out ? h(labelOf(out.to)) : ''}">${out ? `→ ${partyInline(out.to)}` : ''}</span></div></article>`;
@@ -291,8 +294,9 @@ function drawTopology() {
       const top = job ? (says.length > 1 ? n.y - 18 : n.y - 14) : (says.length > 1 ? n.y - 13 : n.y - 6);
       const jobY = says.length > 1 ? n.y - 2 : n.y + 3;
       const subY = i => (job ? (says.length > 1 ? n.y + 14 + i * 14 : n.y + 21) : (says.length > 1 ? n.y + 5 + i * 15 : n.y + 15));
-      const tipDetail = n.issue?.text || n.nowDoing?.label || `${spoken(n)}, ${ctxLbl}`;
-      return `<g class="${cls}" ${you ? '' : `role="button" tabindex="0" data-agent="${h(n.id)}" data-focus="node-${h(n.id)}"`} aria-label="${h(you ? n.name : [n.name, n.job, spoken(n)].filter(Boolean).join(', '))}"><title>${h(you ? n.name : `${labelOf(n.id)} — ${tipDetail}`)}</title>${box('t-box', 0)}${n.id === selected ? box('t-ring', 4.5) : ''}${you ? '' : box('t-focus', 9)}
+      const tipDetail = n.seat ? `${n.workspace} · ${n.stage} · ${n.ticket}: ${n.request}` : n.issue?.text || n.nowDoing?.label || `${spoken(n)}, ${ctxLbl}`;
+      const nodeLabel = [n.name, n.job, spoken(n), ...(n.seat ? [n.workspace, n.stage, n.ticket] : [])].filter(Boolean).join(', ');
+      return `<g class="${cls}" ${you ? '' : `role="button" tabindex="0" data-agent="${h(n.id)}" data-focus="node-${h(n.id)}"`} aria-label="${h(you ? n.name : nodeLabel)}"><title>${h(you ? n.name : `${labelOf(n.id)} — ${tipDetail}`)}</title>${box('t-box', 0)}${n.id === selected ? box('t-ring', 4.5) : ''}${you ? '' : box('t-focus', 9)}
         ${n.blocked ? `<rect class="t-bar" x="${x + 3}" y="${y + 9}" width="4.5" height="${SIZE.h - 18}" rx="2"/><g transform="translate(${x + 10} ${top - 12})">${STOP_SIGN}</g>`
           : `<circle cx="${x + 16}" cy="${top - 5}" r="4" fill="${you ? '#eef1f6' : c ? (c.tone === 'crit' ? '#ef4444' : '#f59e0b') : n.working ? '#38bdf8' : '#22c55e'}"/>`}
         <text class="t-name" x="${x + 27}" y="${top}">${h(name)}</text>${job ? `<text class="t-job" x="${x + 14}" y="${jobY}">${h(job)}</text>` : ''}${says.map((t, i) => `<text class="t-sub" x="${x + 14}" y="${subY(i)}">${h(t)}</text>`).join('')}</g>`;
@@ -347,6 +351,18 @@ function drawActivity(d, now) {
 function drawInspector(d, now) {
   const s = agentNow(selected);
   if (!s) { put($('insp-head'), '<h2 class="insp-name">No agent selected</h2><p class="insp-sub">Pick one to control it.</p>'); put($('insp-feed'), ''); put($('dock'), ''); return; }
+  if (s.seat) {
+    put($('insp-head'), `<div class="insp-title-row"><div class="insp-identity">${face(s, 'insp-avatar')}<div><div class="insp-title-line"><h2 class="insp-name">${h(s.name)}</h2><span class="agent-job">${h(s.job)}</span></div><div class="insp-sub">${h(s.model)}</div></div></div></div>
+      <div class="card-badges"><span class="pill info">Working</span><span class="pill neutral">${h(s.stage)}</span></div>
+      <p class="insp-sub">Project: ${h(s.workspace)}</p><p class="insp-sub">Ticket: ${h(s.ticket)} — ${h(s.request)}</p>`);
+    put($('insp-feed'), s.session
+      ? `<div class="section-kicker"><span>Ticket session</span><button type="button" class="link" data-do="read">Read its conversation</button></div>`
+      : '<p class="sub-note">No session ID was provided for this ticket hop.</p>');
+    put($('dock'), s.session
+      ? `<div class="action-group"><div class="section-kicker"><span>Ticket session</span></div><div class="action-grid"><button type="button" class="act-btn stop" data-do="stop"><span>Stop this turn</span></button></div></div>`
+      : '');
+    return;
+  }
   const pct = used(s), full = pct !== null && pct >= 100, said = answers.get(s.id), list = view.list.filter(m => m.from === s.id || m.to === s.id).slice(0, 8);
   const trace = [...(d.liveTrace?.[s.id] || liveTrace[s.id] || (s.session ? liveTrace[s.session] : null) || [])].slice(0, 15);
   const qItems = queuedItems[s.id] || [];
@@ -392,7 +408,12 @@ addEventListener('pointercancel', () => { down = false; });
 function draw() {
   // A redraw between mouse down and mouse up would swallow the click.
   if (down) return void setTimeout(draw, 150);
-  const now = Date.now(), d = effectiveData(), all = stations(d, now), list = moves(d), links = lines(list, now);
+  const now = Date.now(), d = effectiveData(), all = stations(d, now), list = moves(d);
+  const seatByTicket = new Map(all.filter(s => s.seat).map(s => [s.ticket, s]));
+  const links = lines(list.map(m => {
+    const seat = seatByTicket.get(m.ticket);
+    return seat && m.to === seat.name ? { ...m, to: seat.id } : m;
+  }), now);
   view = { all, list, links, shown: filter.show === 'all' ? all : active(all, links, now), d };
   if (!all.some(s => s.id === selected)) selected = (view.shown.find(condition) || view.shown.find(s => s.state === 'working') || view.shown[0] || all[0])?.id ?? null;
   for (const t of document.querySelectorAll('.tab')) { t.classList.toggle('active', t.dataset.view === page); t.setAttribute('aria-pressed', t.dataset.view === page); }
@@ -642,11 +663,12 @@ async function enrichLiveDetails(now) {
     liveSessionDetails[t.sid] = info;
   }));
 
+  const namedAgents = new Set((data.agents || []).map(a => a.agent));
   const inboxTargets = new Set([
-    selected,
-    ...(data.context || []).filter(c => !c.idle && c.agent !== HUMAN).map(c => c.agent),
-    ...(data.activeSessions || []).filter(s => s.state === 'working').map(s => agentFromSession(s.id)),
-  ].filter(Boolean));
+    ...(namedAgents.has(selected) ? [selected] : []),
+    ...(data.context || []).filter(c => !c.idle && namedAgents.has(c.agent)).map(c => c.agent),
+    ...(data.activeSessions || []).filter(s => s.state === 'working').map(s => agentFromSession(s.id)).filter(agent => namedAgents.has(agent)),
+  ]);
   await Promise.all([...inboxTargets].slice(0, 5).map(async ag => {
     const prev = checkedInboxes.get(ag) || 0;
     if (now - prev < 10_000) return;
@@ -751,7 +773,7 @@ async function talk(what, s, id, requests) {
   if (launch) reply(s.id, launch);
 }
 
-const others = s => view.all.filter(o => o.id !== s.id && o.on && o.state !== 'down').map(o => ({ value: o.id, label: `${labelOf(o.id)} (${HEALTH[o.state].toLowerCase()})` }));
+const others = s => view.all.filter(o => !o.seat && o.id !== s.id && o.on && o.state !== 'down').map(o => ({ value: o.id, label: `${labelOf(o.id)} (${HEALTH[o.state].toLowerCase()})` }));
 const DO = {
   async start(s) { await talk(`Start ${s.name}`, s, 'start', [A.ensure(s.id), A.message(s.id, A.RESUME)]); },
   async stop(s) {
@@ -930,9 +952,10 @@ async function openInboxHistory() {
   if (res?.action === 'pick' && res.id) handle(res.id);
 }
 
-function pick(id) { if (view.all.some(s => s.id === id)) { selected = id; if (!SAMPLE) enrichLiveDetails(Date.now()).then(() => draw()); draw(); } }
+function pick(id) { if (view.all.some(s => s.id === id)) { selected = id; if (!SAMPLE && !agentNow(id)?.seat) enrichLiveDetails(Date.now()).then(() => draw()); draw(); } }
 function show(name) { page = name; history.replaceState(null, '', `#${name}`); draw(); }
-const act = id => { const s = agentNow(selected); if (s && DO[id]) DO[id](s); };
+const SEAT_ACTIONS = new Set(['stop', 'read']);
+const act = id => { const s = agentNow(selected); if (s && DO[id] && (!s.seat || SEAT_ACTIONS.has(id))) DO[id](s); };
 
 /* The right-click wheel: the four things most often wanted, around the pointer. */
 const WHEEL = [['status', 185], ['eta', 275], ['stuck', 5], ['clear', 95]];
@@ -954,8 +977,8 @@ let found = [], at = 0;
 function search() {
   const q = $('palette-input').value.trim().toLowerCase(), s = agentNow(selected);
   found = [
-    ...view.all.map(a => ({ label: a.name, hint: [a.job, condition(a)?.text].filter(Boolean).join(' · '), run: () => pick(a.id) })),
-    ...(s ? ACTIONS.map(a => ({ label: `${a.id === 'bench' && !s.on ? 'Unbench' : a.label} ${s.name}`, hint: a.k, run: () => act(a.id) })) : []),
+    ...view.all.map(a => ({ label: a.seat ? `${a.name} — ${a.workspace} · ${a.ticket}` : a.name, hint: [a.job, condition(a)?.text].filter(Boolean).join(' · '), run: () => pick(a.id) })),
+    ...(s ? ACTIONS.filter(a => !s.seat || SEAT_ACTIONS.has(a.id)).map(a => ({ label: `${a.label} ${s.name}`, hint: a.k, run: () => act(a.id) })) : []),
     { label: 'New ticket', hint: 'T', run: newTicket },
     { label: `${SAMPLE ? 'Turn off' : 'Turn on'} Test mode`, hint: 'Test mode', run: toggleTestMode },
     ...VIEWS.map((v, i) => ({ label: `Go to ${v}`, hint: String(i + 1), run: () => show(v) })),
@@ -1002,7 +1025,8 @@ document.addEventListener('click', e => {
 document.addEventListener('contextmenu', e => {
   const agent = e.target.closest('.card[data-agent], .t-node[data-agent]');
   if (!agent) return;
-  e.preventDefault(); down = false; pick(agent.dataset.agent); openWheel(e.clientX, e.clientY);
+  e.preventDefault(); down = false; pick(agent.dataset.agent);
+  if (!agentNow(agent.dataset.agent)?.seat) openWheel(e.clientX, e.clientY);
 });
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); return $('palette').open ? $('palette').close() : document.querySelector('dialog[open]') || openPalette(); }
