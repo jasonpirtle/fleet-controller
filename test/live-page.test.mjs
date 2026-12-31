@@ -709,6 +709,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.match(get('insp-feed').innerHTML, /<summary>Details<\/summary>/);
   assert.match(get('insp-feed').innerHTML, /unknown gemini session agy:62377877-raw-driver-detail/);
   failAgentMessage = true;
+  selectedForInspector = 'anvil';
   on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'anvil' } } : null } });
   assert.doesNotMatch(get('insp-feed').innerHTML, /Inspector message/, '(a) a successful send leaves no stored draft when returning to the agent');
   const failedDraft = {
