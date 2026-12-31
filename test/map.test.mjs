@@ -264,13 +264,28 @@ test('circle topology handles zero, one, two, and six stable ticket branches plu
   assert.equal(empty.idleCount, 31);
   for (const count of [1, 2, 6]) {
     const tickets = Array.from({ length: count }, (_, i) => mkTicket(i));
-    const L = circleLayout([...mkSeats(tickets), ...idle], tickets, [], { minWidth: 1060 });
+    const links = tickets.map(t => ({ kind: 'message', from: 'pm', to: 'fe' }));
+    const L = circleLayout([...mkSeats(tickets), ...idle], tickets, links, { minWidth: 1060 });
     assert.equal(L.branches.length, count);
     assert.ok(L.width <= 1440, `${count} ticket branches fit desktop width`);
+    assert.equal(L.nodes.find(n => n.id === HUMAN).x, L.centerX, 'Jay is horizontally centred');
     assert.equal(L.nodes.filter(n => n.seat).every(n => n.radius === L.circleR), true);
     for (let i = 0; i < L.nodes.length; i += 1) for (let j = i + 1; j < L.nodes.length; j += 1) {
       const a = L.nodes[i], b = L.nodes[j];
       assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= (a.radius || L.circleR) + (b.radius || L.circleR), `${a.id} overlaps ${b.id}`);
+    }
+    for (let i = 0; i < L.labels.length; i += 1) for (let j = i + 1; j < L.labels.length; j += 1) {
+      const a = L.labels[i], b = L.labels[j];
+      const overlap = a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+      assert.equal(overlap, false, `${count} tickets: ${a.kind} (${a.x},${a.y},${a.width},${a.height}) and ${b.kind} (${b.x},${b.y},${b.width},${b.height}) label boxes do not overlap`);
+    }
+    const crosses = (a, b, box) => {
+      if (a[1] === b[1]) return a[1] >= box.y && a[1] <= box.y + box.height && Math.max(a[0], b[0]) > box.x && Math.min(a[0], b[0]) < box.x + box.width;
+      if (a[0] === b[0]) return a[0] >= box.x && a[0] <= box.x + box.width && Math.max(a[1], b[1]) > box.y && Math.min(a[1], b[1]) < box.y + box.height;
+      return false;
+    };
+    for (const path of [...L.branchPaths, ...L.linkPaths]) for (let i = 1; i < path.points.length; i += 1) {
+      for (const box of L.labels) assert.equal(crosses(path.points[i - 1], path.points[i], box), false, `branch ${path.ticket} avoids ${box.kind}`);
     }
   }
   const two = [mkTicket(0), mkTicket(1)], extended = [...two, mkTicket(2)];

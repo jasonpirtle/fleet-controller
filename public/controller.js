@@ -358,10 +358,18 @@ function drawTopology() {
     const a = places.get(l.from), b = places.get(l.to);
     if (!a || !b) return '';
     const back = l.kind === 'ticket' && returning.has(l.key), kind = kindOf(l);
-    const jayBranch = l.kind === 'ticket' && l.from === HUMAN;
+    const branch = l.kind === 'ticket' ? L.branches.find(row => String(row.ticket.id) === String(l.ticket)) : null;
+    const jayBranch = branch && (l.agentFrom === HUMAN || l.from === HUMAN);
     const path = jayBranch
-      ? `M${a.x + a.radius + 3} ${a.y}L230 ${a.y}L230 ${b.y}L${b.x - b.radius - 3} ${b.y}`
-      : circleCurve(a, b, back, L.nodes, L.width, L.height);
+      ? (() => {
+          const side = branch.side;
+          const edgeX = a.x + side * (a.radius + 3);
+          const trunkX = a.x + side * 64;
+          const firstY = b.y - 25;
+          const endX = b.x - side * (b.radius + 3);
+          return `M${edgeX} ${a.y}L${trunkX} ${a.y}L${trunkX} ${firstY}L${endX} ${firstY}L${endX} ${b.y}`;
+        })()
+      : circleCurve(a, b, back, L.nodes, L.width, L.height, L.labels);
     const sender = l.kind === 'ticket' && l.from === HUMAN ? l.sender : null;
     const ticket = l.ticket ? (view.d.tickets || []).find(t => String(t.id) === String(l.ticket)) : null;
     const endpointName = id => {
@@ -376,20 +384,25 @@ function drawTopology() {
   }).filter(Boolean).sort((a, b) => a.hot - b.hot);
   const branchEdges = filter.topo === 'msg' ? [] : L.branches.flatMap(({ ticket, ids }) => {
     const first = places.get(ids[1]), jay = places.get(HUMAN);
-    if (!first || !jay || links.some(l => l.kind === 'ticket' && String(l.ticket) === String(ticket.id) && l.from === HUMAN && l.to === first.id)) return [];
-    const name = first.seat ? `${first.name} (${first.job})` : labelOf(first.id);
+    if (!first || !jay || links.some(l => l.kind === 'ticket' && String(l.ticket) === String(ticket.id))) return [];
+    const name = `${first.name || labelOf(first.id)}${first.job ? ` (${first.job})` : ''}`;
     const text = `Jay to ${name}: ${ticket.workspace || 'Unknown project'}, ${ticket.stage || 'unknown stage'}, ${ticket.id}, ${ticket.state}`;
-    const start = jay.x + jay.radius + 3, end = first.x - first.radius - 3;
-    const path = `M${start} ${jay.y}L230 ${jay.y}L230 ${first.y}L${end} ${first.y}`;
+    const side = L.branches.find(row => row.ticket === ticket)?.side || 1;
+    const start = jay.x + side * (jay.radius + 3), trunk = jay.x + side * 64;
+    const rowY = first.y - 25, end = first.x - side * (first.radius + 3);
+    const path = `M${start} ${jay.y}L${trunk} ${jay.y}L${trunk} ${rowY}L${end} ${rowY}L${end} ${first.y}`;
     return [`<path class="t-branch-edge" d="${path}" marker-end="url(#ar-ticket)" aria-label="${h(text)}"><title>${h(text)}</title></path>`];
   });
   const key = Object.entries(STAGE_COLORS).map(([stage, color]) => `<span class="t-key-item"><i data-color="${color}"></i>${stage[0].toUpperCase()}${stage.slice(1)}</span>`).join('');
   const edgeDefs = [['ticket', '#38bdf8'], ['msg', '#a78bfa'], ['return', '#c084fc']].map(([id, color]) => `<marker id="ar-${id}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1.3 8.8 5 0 8.7z" fill="${color}"/></marker>`).join('');
   put(canvas, `<div class="t-stage-key" aria-label="Stage colours">${key}</div><svg viewBox="0 0 ${L.width} ${L.height}" id="topoSvg" width="${L.width}" height="${L.height}" role="group" aria-label="Ticket branches, agents, and hand-offs"><defs>${edgeDefs}</defs>
     <g id="edges">${branchEdges.join('')}${edges.map(e => e.html).join('')}</g>
-    ${L.branches.map(({ ticket, y }) => {
-      const title = ticket.request || ticket.id, project = ticket.workspace || 'Unknown project', stage = ticket.stage || 'unknown stage';
-      return `<text class="t-branch-title" x="250" y="${y - 62}" text-anchor="middle"><title>${h(title)}</title>${h(title.length > 44 ? `${title.slice(0, 43)}…` : title)}</text><text class="t-branch-meta" x="250" y="${y - 44}" text-anchor="middle"><title>${h(`${project} · ${stage} · ${ticket.id}`)}</title>${h(`${project.length > 34 ? `${project.slice(0, 33)}…` : project} · ${stage}`)}</text>`;
+    ${L.branches.map(({ ticket, top, labelCenterX }) => {
+      const fullRequest = String(ticket.request || ticket.id);
+      const title = fullRequest.replace(/\s+https?:\/\/\S+/gi, '').replace(/\s+\d{4}-\d{2}-\d{2}\s*$/, '').trim();
+      const project = ticket.workspace || 'Unknown project', stage = ticket.stage || 'unknown stage';
+      const shown = title.length > 44 ? `${title.slice(0, 43)}…` : title;
+      return `<text class="t-branch-title" x="${labelCenterX}" y="${top + 14}" text-anchor="middle"><title>${h(fullRequest)}</title>${h(shown)}</text><text class="t-branch-meta" x="${labelCenterX}" y="${top + 32}" text-anchor="middle"><title>${h(`${project} · ${stage} · ${ticket.id}`)}</title>${h(`${project.length > 34 ? `${project.slice(0, 33)}…` : project} · ${stage}`)}</text>`;
     }).join('')}
     ${L.activeCount ? `<text class="t-group-title" x="28" y="${L.activeY - 42}">Working / in conversation</text>` : ''}
     <text class="t-group-title" x="28" y="${L.idleY - 42}">Idle · ${L.idleCount}</text>
@@ -398,22 +411,23 @@ function drawTopology() {
       const selectedId = n.agentId || n.id;
       const stageColor = human ? '#eef1f6' : STAGE_COLORS[n.column] || STAGE_COLORS.support;
       const pct = human ? null : used(n), circumference = Math.round(2 * Math.PI * (r + 5) * 10) / 10;
-      const state = human ? 'Requests and answers' : n.seat ? (n.working ? 'Working' : 'Done') : spoken(n);
-      const detail = onTicket ? `${n.workspace}, ${n.ticket}, ${n.stage}, ${state}` : `${n.job || ''}${n.job ? ', ' : ''}${state}`;
+      const state = human ? 'Requests and answers' : n.seat ? (n.ticketBlocked || n.blocked ? 'Blocked' : n.working ? 'Working' : 'Done') : spoken(n);
+      const stateLabel = n.ticketBranchAgent && n.ticketBlocked && !state.toLowerCase().includes('blocked') ? `${state} · Blocked` : state;
+      const detail = onTicket ? `${n.workspace}, ${n.ticket}, ${n.stage}, ${stateLabel}` : `${n.job || ''}${n.job ? ', ' : ''}${stateLabel}`;
       const fullName = human ? HUMAN_NAME : n.name;
-      const shortName = fullName.length > 18 ? `${fullName.slice(0, 17)}…` : fullName;
-      const label = [fullName, n.job, onTicket ? n.workspace : null, onTicket ? n.ticket : null, onTicket ? n.stage : null, state, pct === null ? null : `${pct}% context`].filter(Boolean).join(', ');
+      const shortName = fullName.length > 15 ? `${fullName.slice(0, 14)}…` : fullName;
+      const label = [fullName, n.job, onTicket ? n.workspace : null, onTicket ? n.ticket : null, onTicket ? n.stage : null, stateLabel, pct === null ? null : `${pct}% context`].filter(Boolean).join(', ');
       const tip = onTicket ? `${n.request}: ${detail}` : `${detail}${pct === null ? ', context unknown' : `, ${pct}% context`}`;
-      const alert = !human && (c || n.blocked) ? `<path class="t-alert-mark" d="M${n.x + r - 7} ${n.y - r - 9}l10 18h-20z"/><text class="t-alert-text" x="${n.x + r - 7}" y="${n.y - r + 5}">!</text>` : '';
+      const alert = !human && (c || n.blocked || n.ticketBlocked) ? `<path class="t-alert-mark" d="M${n.x + r - 7} ${n.y - r - 9}l10 18h-20z"/><text class="t-alert-text" x="${n.x + r - 7}" y="${n.y - r + 5}">!</text>` : '';
       const ctxRing = pct === null ? '' : `<circle class="t-context-ring${pct >= 100 ? ' full' : pct >= 80 ? ' warn' : ''}" cx="${n.x}" cy="${n.y}" r="${r + 5}" stroke-dasharray="${(circumference * Math.min(100, pct) / 100).toFixed(1)} ${circumference}"/>`;
       const workingRing = !human && n.working ? `<circle class="t-working-ring" cx="${n.x}" cy="${n.y}" r="${r + 11}"/>` : '';
-      const nodeCls = `t-node t-circle${near.has(n.id) || c || n.working ? '' : ' dim'}${selectedId === selected ? ' selected' : ''}${n.working ? ' working' : ''}${n.blocked ? ' blocked' : ''}${n.idle ? ' idle-agent' : ''}`;
-      return `<g class="${nodeCls}" ${human ? '' : `role="button" tabindex="0" data-agent="${h(selectedId)}" data-focus="node-${h(selectedId)}"`} aria-label="${h(label || HUMAN_NAME)}"><title>${h(human ? HUMAN_NAME : `${labelOf(selectedId)} — ${tip}`)}</title>
-        ${selectedId === selected ? `<circle class="t-selection-ring" cx="${n.x}" cy="${n.y}" r="${r + 8}"/>` : ''}${ctxRing}${workingRing}<circle class="t-avatar-circle" cx="${n.x}" cy="${n.y}" r="${r}" fill="${stageColor}"/>
+      const nodeCls = `t-node t-circle${human || near.has(n.id) || c || n.working ? '' : ' dim'}${selectedId === selected ? ' selected' : ''}${n.working ? ' working' : ''}${n.blocked || n.ticketBlocked ? ' blocked' : ''}${n.idle ? ' idle-agent' : ''}${human ? ' human' : ''}`;
+      return `<g class="${nodeCls} stage-${h(n.column || 'support')}" ${human ? '' : `role="button" tabindex="0" data-agent="${h(selectedId)}" data-focus="node-${h(selectedId)}"`} aria-label="${h(label || HUMAN_NAME)}"><title>${h(human ? HUMAN_NAME : `${labelOf(selectedId)} — ${tip}`)}</title>
+        ${selectedId === selected ? `<circle class="t-selection-ring" cx="${n.x}" cy="${n.y}" r="${r + 8}"/>` : ''}${ctxRing}${workingRing}<circle class="t-avatar-circle" cx="${n.x}" cy="${n.y}" r="${r}"/>
         ${human ? '' : `<circle class="t-focus" cx="${n.x}" cy="${n.y}" r="${r + 13}"/>`}
         <text class="t-initials" x="${n.x}" y="${n.y + 4}">${h(initials(fullName))}</text>${alert}
         <text class="t-circle-name" x="${n.x}" y="${n.y + r + 18}" text-anchor="middle"><title>${h(fullName)}</title>${h(shortName)}</text>
-        <text class="t-circle-status" x="${n.x}" y="${n.y + r + 33}" text-anchor="middle">${h(state)}</text>
+        <text class="t-circle-status" x="${n.x}" y="${n.y + r + 33}" text-anchor="middle">${h(stateLabel)}</text>
       </g>`;
     }).join('')}</svg>`);
   canvas.scrollTop = scrollTop;

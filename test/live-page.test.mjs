@@ -274,7 +274,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.match(get('tally').textContent, /^6 working/);
   on.keydown({ key: '2', target: {}, preventDefault() {} });
   assert.ok(get('topo').innerHTML.includes('<svg viewBox='));
-  assert.match(get('topo').innerHTML, /<svg viewBox="0 0 1060 \d+" id="topoSvg" width="1060" height="\d+"/);
+  assert.match(get('topo').innerHTML, /<svg viewBox="0 0 1061 \d+" id="topoSvg" width="1061" height="\d+"/);
   assert.match(get('topo').innerHTML, /class="t-avatar-circle"[^>]*r="25"/);
   assert.doesNotMatch(get('topo').innerHTML, /class="t-col"/);
   assert.match(get('topo').innerHTML, /t-key-item[^]*>Support/);
