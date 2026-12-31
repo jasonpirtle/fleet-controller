@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { ask } from '../public/controller-dialog.js';
 
 const on = {}, elements = new Map(), dialogs = [];
+const storage = new Map();
 const element = () => {
   const el = {
     dataset: {}, style: {}, innerHTML: '', textContent: '', scrollTop: 0, returnValue: '',
@@ -28,7 +29,7 @@ const fakes = {
     title: '', activeElement: null, hidden: false, getElementById: get, querySelector: () => null, querySelectorAll: () => [],
     addEventListener: (type, f) => { on[type] = f; }, createElement: element, body: { append: d => dialogs.push(d) },
   },
-  location: { search: '?sample', hash: '', href: 'http://localhost/?sample', assigned: '', assign(url) { this.assigned = url; } }, history: { replaceState() {} }, localStorage: { getItem: () => null, setItem() {} },
+  location: { search: '?sample', hash: '', href: 'http://localhost/?sample', assigned: '', assign(url) { this.assigned = url; } }, history: { replaceState() {} }, localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
   matchMedia: q => ({ matches: q.includes('reduced-motion') }), addEventListener() {},
   MouseEvent: class MouseEvent {},
   fetch: () => { throw new Error('sample mode must not call fetch'); },
@@ -99,6 +100,47 @@ test('sample seat cards are keyboard selectable, searchable, and expose only the
 
   on.keydown({ key: 'k', ctrlKey: true, target: {}, preventDefault() {} });
   assert.ok(get('palette-list').innerHTML.includes('fe — sample-api · tkt_sample1'));
+});
+
+test('sample agent filters and project picker work in Board and Topology without API reads', () => {
+  const boardFilters = get('show-chips').innerHTML, topoFilters = get('topo-agent-filters').innerHTML;
+  const order = ['working', 'active', 'project', 'ateam', 'all'];
+  assert.deepEqual(order.map(id => boardFilters.indexOf(`id="board-filter-${id}"`)).sort((a, b) => a - b), order.map(id => boardFilters.indexOf(`id="board-filter-${id}"`)));
+  for (const id of order) {
+    assert.ok(boardFilters.includes(`id="board-filter-${id}"`) && boardFilters.includes('filter-count'));
+    assert.ok(topoFilters.includes(`id="topology-filter-${id}"`));
+  }
+  assert.match(boardFilters, /class="chip active" id="board-filter-active"/);
+  assert.ok(boardFilters.includes('sample-tools') && topoFilters.includes('sample-tools'));
+  const tally = get('tally').textContent, triage = get('triage').innerHTML;
+  const chooseFilter = value => on.click({ target: { closest: sel => sel === '[data-filter]' ? { dataset: { filter: 'show', value } } : null } });
+  chooseFilter('working');
+  assert.match(get('show-chips').innerHTML, /class="chip active" id="board-filter-working"/);
+  assert.equal(get('tally').textContent, tally);
+  assert.equal(get('triage').innerHTML, triage);
+  assert.ok(get('board').innerHTML.includes('seat:sample-api:tkt_sample1'));
+  press('2');
+  assert.match(get('topo-agent-filters').innerHTML, /class="chip active" id="topology-filter-working"/);
+  press('1');
+  chooseFilter('ateam');
+  assert.ok(get('board').innerHTML.includes('data-agent="anvil"'));
+  assert.ok(!get('board').innerHTML.includes('seat:sample-api:tkt_sample1'));
+  chooseFilter('all');
+  assert.ok(get('board').innerHTML.includes('seat:sample-api:tkt_sample1'));
+
+  on.change({ target: { closest: sel => sel === '[data-project-filter]' ? { value: 'sample-tools' } : null } });
+  assert.match(get('show-chips').innerHTML, /class="chip active" id="board-filter-project"/);
+  assert.match(get('board').innerHTML, /No agents are on open tickets in sample-tools/);
+  press('2');
+  assert.match(get('topo-agent-filters').innerHTML, /class="chip active" id="topology-filter-project"/);
+  assert.match(get('topo').innerHTML, /No agents are on open tickets in sample-tools/);
+  assert.equal(get('tally').textContent, tally);
+  assert.equal(get('triage').innerHTML, triage);
+  assert.equal(storage.get('fleet-controller-agent-filter'), 'project');
+  assert.equal(storage.get('fleet-controller-agent-project'), 'sample-tools');
+  chooseFilter('active');
+  press('1');
+  assert.match(get('board').innerHTML, /opencode-pm/);
 });
 
 test('Test mode is switchable from the header and Ctrl K palette', () => {
@@ -196,4 +238,14 @@ test('Needs Jay lists inbox items with sender, job, time, first real line, no do
   assert.ok(!hostileDlg.innerHTML.includes('<img src=x'));
   hostileDlg.submit('');
   await p;
+});
+
+test('sample agent filter and project choice restore from the same browser storage on reload', async () => {
+  storage.set('fleet-controller-agent-filter', 'project');
+  storage.set('fleet-controller-agent-project', 'sample-api');
+  await import('../public/controller.js?filter-reload-test');
+  assert.match(get('show-chips').innerHTML, /class="chip active" id="board-filter-project"/);
+  assert.ok(get('show-chips').innerHTML.includes('value="sample-api" selected'));
+  assert.ok(get('board').innerHTML.includes('seat:sample-api:tkt_sample1'));
+  assert.ok(!get('board').innerHTML.includes('seat:sample-web:tkt_sample5'));
 });

@@ -28,6 +28,7 @@ export const ROUTES = new Map([
   ['/api/drivers', '/drivers'],
   ['/api/permissions', '/permissions'],
   ['/api/tickets', '/tickets'],
+  ['/api/teams/a-team', '/teams/a-team'],
   ['/api/handshakes', '/handshakes?limit=200'],
   ['/api/models', '/models'],
   ['/api/workspaces', '/workspaces'],

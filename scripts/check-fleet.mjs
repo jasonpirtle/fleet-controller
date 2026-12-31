@@ -12,6 +12,7 @@ export const CONTRACT = {
   '/drivers': ['name', 'sessions'],
   '/permissions': ['id', 'title'],
   '/tickets': ['id', 'request', 'state', 'hops'],
+  '/teams/a-team': [],
   '/models': ['id', 'providerID'],
   '/workspaces': ['name', 'exists', 'git'],
   '/roles': ['version', 'data'],
@@ -29,12 +30,13 @@ export function problems(route, status, body) {
   const keys = CONTRACT[route];
   if (!keys) return ['no contract written for this route'];
   if (status !== 200) return [`HTTP ${status}`];
+  if (route === '/teams/a-team' && !Array.isArray(body?.data) && !Array.isArray(body?.members)) return ['team members are not a list'];
   if (route === '/agents/human-supervisor/inbox' && (typeof body?.session_id !== 'string' || !body.session_id)) {
     return ['missing field: session_id'];
   }
   const single = ['/health', '/roles', '/events/recent?limit=400'].includes(route);
-  if (!single && !Array.isArray(body?.data)) return ['data is not a list'];
-  const rows = single ? [body ?? {}] : body.data;
+  if (!single && route !== '/teams/a-team' && !Array.isArray(body?.data)) return ['data is not a list'];
+  const rows = single ? [body ?? {}] : route === '/teams/a-team' ? (Array.isArray(body.data) ? body.data : body.members) : body.data;
   return [...new Set(rows.flatMap(row => keys.filter(k => !(k in row))))].map(k => `missing field: ${k}`);
 }
 

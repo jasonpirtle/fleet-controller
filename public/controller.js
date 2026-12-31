@@ -13,6 +13,9 @@ const COLORS = { pm: '#7c3aed', be: '#0369a1', pe: '#0369a1', sr: '#4338ca', fe:
 const colorOf = role => COLORS[role] || '#475569';
 const shortDir = dir => (dir ? String(dir).split(/[\\/]/).filter(Boolean).pop() || '' : '');
 const validAt = t => (typeof t === 'number' && Number.isFinite(t) && t > 0 && Math.abs(t) <= 8.64e15 ? t : null);
+const SHOW_FILTERS = ['working', 'active', 'project', 'ateam', 'all'];
+const savedShow = localStorage.getItem('fleet-controller-agent-filter');
+const savedProject = localStorage.getItem('fleet-controller-agent-project');
 
 /** What each button is called, its key, and its group in the dock. `DO` below says what it does. */
 const ACTIONS = [
@@ -48,7 +51,12 @@ const toolNames = new Map(), checkedMsgs = new Map(), checkedInboxes = new Map()
 let data = {}, errors = [], selected = null, view = null, seen = null, sseSource = null, sseHead = 0, drawTimer = null;
 let controllerMeta = { readOnly: false };
 let page = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'board';
-const filter = { show: 'active', topo: 'all', act: 'all' };
+const filter = {
+  show: SHOW_FILTERS.includes(savedShow) ? savedShow : 'active',
+  project: savedProject || '',
+  topo: 'all',
+  act: 'all',
+};
 
 /** Replace an element's content only when it changed, keeping scroll and keyboard focus. */
 const drawn = new WeakMap();
@@ -106,6 +114,48 @@ const partyInline = id => {
 const kindOf = m => (m.kind === 'ticket' ? 'ticket' : 'msg');
 const modelOf = s => s.model.split('/').pop();
 const chips = (name, options) => options.map(([id, label]) => `<button type="button" class="chip${filter[name] === id ? ' active' : ''}" id="${name}-${id}" data-filter="${name}" data-value="${id}" aria-pressed="${filter[name] === id}">${label}</button>`).join('');
+const rememberAgentFilter = () => {
+  localStorage.setItem('fleet-controller-agent-filter', filter.show);
+  localStorage.setItem('fleet-controller-agent-project', filter.project);
+};
+function filterStations(mode, all, links, now, d, project = filter.project) {
+  if (mode === 'working') return all.filter(s => s.working);
+  if (mode === 'active') return active(all, links, now);
+  if (mode === 'all') return all;
+  if (mode === 'project') {
+    if (!project) return [];
+    const ids = new Set();
+    for (const ticket of d.tickets || []) {
+      if (ticket.state !== 'open' || ticket.workspace !== project) continue;
+      for (const hop of ticket.hops || []) if (all.some(s => s.id === hop.agent)) ids.add(hop.agent);
+      const seat = all.find(s => s.seat && s.ticket === ticket.id);
+      if (seat) ids.add(seat.id);
+    }
+    return all.filter(s => ids.has(s.id));
+  }
+  if (mode === 'ateam') {
+    if (!SAMPLE && d.aTeamAvailable === false) return [];
+    const members = new Set((d.aTeam || []).map(m => typeof m === 'string' ? m : m?.agent || m?.name || m?.member)
+      .filter(name => name && name !== HUMAN && name !== HUMAN_NAME && String(name).toLowerCase() !== 'jay'));
+    return all.filter(s => !s.seat && members.has(s.id));
+  }
+  return [];
+}
+function agentFilterControls(prefix, all, links, now, d) {
+  const counts = Object.fromEntries(SHOW_FILTERS.map(mode => [mode, filterStations(mode, all, links, now, d).length]));
+  const unavailable = !SAMPLE && d.aTeamAvailable === false;
+  const labels = {
+    working: `Working now <span class="filter-count">${counts.working}</span>`,
+    active: `Active today <span class="filter-count">${counts.active}</span>`,
+    project: `This project <span class="filter-count">${counts.project}</span>`,
+    ateam: unavailable ? '<span>A-TEAM unavailable</span><span class="filter-count">—</span>' : `A-TEAM <span class="filter-count">${counts.ateam}</span>`,
+    all: `Everyone <span class="filter-count">${counts.all}</span>`,
+  };
+  const buttons = SHOW_FILTERS.map(mode => `<button type="button" class="chip${filter.show === mode ? ' active' : ''}" id="${prefix}-filter-${mode}" data-filter="show" data-value="${mode}" aria-pressed="${filter.show === mode}"${mode === 'ateam' && unavailable ? ' disabled title="A-TEAM roster could not be loaded"' : ''}>${labels[mode]}</button>`).join('');
+  const workspaces = [...new Set((d.workspaces || []).map(w => typeof w === 'string' ? w : w?.name).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const options = [`<option value="">Choose a project</option>`, ...workspaces.map(name => `<option value="${h(name)}"${filter.project === name ? ' selected' : ''}>${h(name)}</option>`)].join('');
+  return `<div class="agent-filter-controls"><div class="chip-row">${buttons}</div><label class="project-picker" for="${prefix}-project"><span>Project</span><select id="${prefix}-project" data-project-filter>${options}</select></label></div>`;
+}
 
 /** Build effective data snapshot combining polled data with live SSE & message telemetry. */
 function effectiveData() {
@@ -260,8 +310,12 @@ function card(s, near, now) {
 function drawBoard(now) {
   // Agents the selected one is trading work with stay bright; the rest step back.
   const near = new Set([selected, ...view.links.filter(l => l.from === selected || l.to === selected).flatMap(l => [l.from, l.to])]);
-  put($('show-chips'), chips('show', [['active', 'Active today'], ['all', 'Everyone']]));
+  put($('show-chips'), agentFilterControls('board', view.all, view.links, now, view.d));
   $('tally').textContent = `${view.all.filter(s => s.working).length} working, ${view.all.filter(s => s.state === 'idle').length} idle`;
+  if (filter.show === 'project' && !view.shown.length) {
+    put($('board'), `<p class="lane-empty project-empty">${filter.project ? `No agents are on open tickets in ${h(filter.project)}.` : 'Choose a project to see its open-ticket agents.'}</p>`);
+    return;
+  }
   put($('board'), COLUMNS.map(col => {
     const list = view.shown.filter(s => s.column === col.id);
     return `<div class="lane"><h2 class="lane-head"><span>${col.name}</span><span class="lane-count">${list.length}</span></h2>${list.map(s => card(s, near, now)).join('') || '<p class="lane-empty">Nobody active</p>'}</div>`;
@@ -269,7 +323,12 @@ function drawBoard(now) {
 }
 
 function drawTopology() {
+  put($('topo-agent-filters'), agentFilterControls('topology', view.all, view.links, Date.now(), view.d));
   put($('topo-chips'), chips('topo', [['all', 'All flows'], ['ticket', '<span class="dot info"></span>Tickets'], ['msg', '<span class="dot msg"></span>Messages']]) + (SAMPLE ? '<button type="button" class="chip primary" id="simulate">Simulate a hand-off</button>' : ''));
+  if (filter.show === 'project' && !view.shown.length) {
+    put($('topo'), `<p class="lane-empty project-empty">${filter.project ? `No agents are on open tickets in ${h(filter.project)}.` : 'Choose a project to see its open-ticket agents.'}</p>`);
+    return;
+  }
   const links = view.links.filter(l => filter.topo === 'all' || kindOf(l) === filter.topo);
   const box = $('topo').getBoundingClientRect();
   const L = layout(view.shown, { minHeight: box.width ? box.height / box.width * SIZE.width : 0 }), places = new Map(L.nodes.map(n => [n.id, n]));
@@ -416,7 +475,7 @@ function draw() {
     const seat = seatByTicket.get(m.ticket);
     return seat && m.to === seat.name ? { ...m, to: seat.id } : m;
   }), now);
-  view = { all, list, links, shown: filter.show === 'all' ? all : active(all, links, now), d };
+  view = { all, list, links, shown: filterStations(filter.show, all, links, now, d), d };
   if (!all.some(s => s.id === selected)) selected = (view.shown.find(condition) || view.shown.find(s => s.state === 'working') || view.shown[0] || all[0])?.id ?? null;
   for (const t of document.querySelectorAll('.tab')) { t.classList.toggle('active', t.dataset.view === page); t.setAttribute('aria-pressed', t.dataset.view === page); }
   for (const v of VIEWS) $(`view-${v}`).classList.toggle('active', v === page);
@@ -708,6 +767,7 @@ async function refresh() {
     const got = await Promise.all(Object.entries(SOURCES).map(async ([n, path]) => [n, await load(path)]));
     if (seq !== refreshSeq) return;
     errors = got.filter(([, r]) => r.error).map(([n]) => n);
+    data.aTeamAvailable = !got.find(([n]) => n === 'aTeam')?.[1]?.error;
     // A failed read keeps the last good rows, so a blip does not empty the board.
     for (const [n, r] of got) if (r.data) {
       data[n] = r.data;
@@ -1013,7 +1073,11 @@ document.addEventListener('click', e => {
   if (on('#open-inbox-history')) return openInboxHistory();
   if (on('#quota-strip')) return openQuotaModal();
   if (row) return choose(Number(row.dataset.row));
-  if (chip) { filter[chip.dataset.filter] = chip.dataset.value; return draw(); }
+  if (chip) {
+    filter[chip.dataset.filter] = chip.dataset.value;
+    if (chip.dataset.filter === 'show') rememberAgentFilter();
+    return draw();
+  }
   if (tab) return show(tab.dataset.view);
   if (on('#new-ticket')) return newTicket();
   if (on('#open-palette')) return openPalette();
@@ -1023,6 +1087,14 @@ document.addEventListener('click', e => {
   pick(agent.dataset.agent);
   // On a narrow screen the controls sit below the board, so go to them.
   if (matchMedia('(max-width: 1060px)').matches) document.querySelector('.inspector').scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth' });
+});
+document.addEventListener('change', e => {
+  const project = e.target.closest('[data-project-filter]');
+  if (!project) return;
+  filter.project = project.value;
+  filter.show = 'project';
+  rememberAgentFilter();
+  draw();
 });
 document.addEventListener('contextmenu', e => {
   const agent = e.target.closest('.card[data-agent], .t-node[data-agent]');

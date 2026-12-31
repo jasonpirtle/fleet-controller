@@ -24,6 +24,13 @@ export function sample(now = Date.now()) {
       agent('po-agent', 'po', 'anthropic/claude-sonnet-5-6', 'claude-cli'),
       agent('triage', 'triage', 'openai/gpt-6-luna', 'opencode'),
     ],
+    workspaces: [
+      { name: 'sample-api', exists: true, git: true },
+      { name: 'sample-web', exists: true, git: true },
+      { name: 'sample-tools', exists: true, git: true },
+    ],
+    aTeam: ['anvil', 'wire', 'forge', 'devops-engineer', 'opencode', 'agy', 'po-agent'],
+    aTeamAvailable: true,
     context: [
       ctx('opencode-pm', null, true, 4, 'opencode'), ctx('anvil', 71_200, false, 1, 'claude-cli'),
       ctx('wire', 128_400, true, 38, 'claude-cli'), ctx('devops-engineer', 40_482, true, 52, 'claude-cli'),
