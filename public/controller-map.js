@@ -92,6 +92,20 @@ export function ago(at, now) {
   const d = Math.floor(s / 86400);
   return d === 1 ? 'yesterday' : `${d} days ago`;
 }
+export function until(at, now) {
+  if (!at) return 'unknown';
+  const diff = ms(at) - now;
+  if (diff <= 0) return 'now';
+  const s = Math.round(diff / 1000);
+  if (s < 60) return 'in <1 min';
+  if (s < 3600) return `in ${Math.floor(s / 60)} min`;
+  if (s < 86400) {
+    const hr = Math.floor(s / 3600), min = Math.floor((s % 3600) / 60);
+    return min ? `in ${hr} hr ${min} min` : `in ${hr} hr`;
+  }
+  const d = Math.floor(s / 86400);
+  return d === 1 ? 'tomorrow' : `in ${d} days`;
+}
 export const compact = n => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n ?? 0));
 
 /** A role counts only when fleet-api says so: a missing flag is not "enabled". */
@@ -110,30 +124,295 @@ export const HEALTH = {
 };
 export const isTrouble = state => ['stuck', 'blocked', 'failed', 'down'].includes(state);
 
-/** Every agent with its health. `context` rows are the agents' own inboxes and any workspace ones. */
-export function stations({ agents = [], context = [], usage = [], drivers = [], tickets = [] }, now) {
+/** Turn raw provider, launch, or delivery error text into a short plain-English summary. */
+export function humanError(raw, fallback = 'Turn failed') {
+  const s = String(raw || '').trim();
+  if (!s) return fallback;
+  if (/cyber_policy|content-filter/i.test(s)) return 'Blocked by OpenAI content filter (cyber_policy)';
+  if (/chatgpt-limit|usage[_ ]limit|rate[_ ]limit|provider\.quota|\b429\b|quota (?:reached|exceeded)|hit (?:your |provider )?limit|out of (?:quota|credits?)/i.test(s)) {
+    const reset = /(?:resets?\s+(?:at|in|on)|try again (?:at|in|after)|reset[:\s]+)\s*([^.;\n)]+)/i.exec(s);
+    return reset ? `Usage limit reached (resets ${reset[1].trim()})` : 'Usage limit reached';
+  }
+  const prime = /reply must begin with '?(PRIME-ID:\s*[\w-]+)'?/i.exec(s);
+  if (prime) return `Start-up line missing (${prime[1]})`;
+  if (/start-?up line missing|no PRIME-ID to verify/i.test(s)) return 'Start-up line missing';
+  if (/max[_ ]?tokens|finish(?:ed)?(?:\s+with)?\s+length|output truncated|turn cut off/i.test(s)) return 'Turn cut off (output limit reached)';
+  if (/turn ended:\s*aborted|turn aborted|interrupted by user/i.test(s)) return 'Turn cut off (aborted)';
+  const noOut = /no output for (\d+)s/i.exec(s);
+  if (noOut) return `Turn cut off (no output for ${noOut[1]}s)`;
+  const stale = /turn stale:\s*no session activity for (\d+)s/i.exec(s);
+  if (stale) return `Timed out after ${Math.round(Number(stale[1]) / 60)}m with no activity`;
+  const noDef = /agent '([^']+)' has no OpenCode definition in directory '([^']+)'/i.exec(s);
+  if (noDef) return `No '${noDef[1]}' definition in ${noDef[2].split(/[\\/]/).pop()}`;
+  const busy = /(?:gemini )?session ([\w:-]+) is busy/i.exec(s);
+  if (busy) return `Target busy (${busy[1].slice(0, 26)})`;
+  const ended = /turn ended:\s*failed(?:\s*[:—-]\s*(.+))?/i.exec(s);
+  if (ended) return ended[1] ? `CLI turn ended: ${firstLine(ended[1])}` : 'CLI turn ended with error';
+  if (/no limits in the answer/i.test(s)) return 'Claude limit probe returned no data';
+  return firstLine(s);
+}
+
+/** Suggest a concrete fix action for a given failure/condition. */
+export function fixHint(issueText, s) {
+  const txt = String(issueText || '');
+  if (!txt && !(s && s.tokens !== null && s.tokens >= (s.limit || 150_000))) return null;
+  if (/content filter|rate limit|usage limit|quota/i.test(txt)) return { action: 'model', label: 'Swap model', why: 'Move off filtered or rate-limited model' };
+  if (/Context full/i.test(txt) || (s && s.tokens !== null && s.tokens >= (s.limit || 150_000))) {
+    return { action: 'clear', label: 'Clear context', why: 'Start a fresh session below the token limit' };
+  }
+  if (/alive:\s*false|process died|CLI turn ended|cut off|aborted/i.test(txt)) return { action: 'clear', label: 'Clear & fresh session', why: 'Reset session before restarting' };
+  if (/PRIME-ID|Start-up line/i.test(txt)) {
+    return s?.session
+      ? { action: 'read', label: 'Read reply', why: 'Session output exists; inspect before re-prompting with PRIME-ID' }
+      : { action: 'start', label: 'Re-prompt', why: 'Start a fresh prompt expecting the PRIME-ID line' };
+  }
+  if (/Timed out|Stuck/i.test(txt)) {
+    return s?.session
+      ? { action: 'read', label: 'Inspect conversation', why: 'Check where the turn stalled before retrying' }
+      : { action: 'clear', label: 'Clear context', why: 'Start a fresh session before retrying' };
+  }
+  if (/No '.*' definition/i.test(txt)) return { action: 'model', label: 'Swap model / check setup', why: 'Agent definition is missing in that folder' };
+  return s?.session
+    ? { action: 'read', label: 'Inspect conversation', why: 'Read the latest turn before retrying or clearing context' }
+    : { action: 'clear', label: 'Clear context', why: 'Start a fresh session for this agent' };
+}
+
+const GENERIC_DRIVER_AGENTS = new Set(['agy', 'gemini']);
+const launchTime = l => ms(l?.finished || l?.ended_at || l?.started || l?.started_at || l?.updated || 0);
+const shortDir = dir => (dir ? String(dir).split(/[\\/]/).filter(Boolean).pop() || '' : '');
+
+/** Resolve which agent actually owns a session (inbox-<agent>, context, or launch overrides generic `agy`). */
+function resolveSessionOwner(s, { contextBySid, driverBySid, launchBySid }) {
+  const titleMatch = /^inbox-([A-Za-z0-9][\w.-]{0,63})$/.exec(String(s?.title || '').trim());
+  if (titleMatch) return titleMatch[1];
+  const drv = s?.id ? driverBySid?.get(s.id) : null;
+  const drvTitleMatch = /^inbox-([A-Za-z0-9][\w.-]{0,63})$/.exec(String(drv?.title || '').trim());
+  if (drvTitleMatch) return drvTitleMatch[1];
+  if (s?.id && contextBySid?.has(s.id)) return contextBySid.get(s.id);
+  if (s?.id && launchBySid?.has(s.id)) return launchBySid.get(s.id);
+  const agent = s?.agent || null;
+  if (!agent) return null;
+  const isAgySession = s?.driver === 'agy' || s?.driverName === 'agy' || String(s?.id || '').startsWith('agy:');
+  if (isAgySession && GENERIC_DRIVER_AGENTS.has(agent)) return null;
+  return agent;
+}
+
+function limitResetFor(model, raw, limits, now) {
+  const m = String(model || '').toLowerCase(), r = String(raw || '').toLowerCase();
+  const prov = m.includes('openai') || r.includes('openai') || r.includes('chatgpt') ? 'openai'
+    : m.includes('antigravity') || m.includes('gemini') || r.includes('antigravity') || r.includes('gemini') ? 'antigravity'
+    : m.includes('anthropic') || m.includes('claude') || r.includes('claude') ? 'claude' : null;
+  if (!prov) return null;
+  const rows = (limits || []).filter(l => l.provider === prov && l.resets_at).sort((a, b) => (b.used_percent || 0) - (a.used_percent || 0));
+  return rows[0]?.resets_at ? until(rows[0].resets_at, now) : null;
+}
+
+/** Sum numeric tokens from driver session stats when /agents/context returned null. */
+function driverTokens(driverSession) {
+  const t = driverSession?.tokens;
+  if (!t || typeof t !== 'object') return null;
+  const total = (t.input || 0) + (t.output || 0) + (t.cache || 0);
+  return total > 0 ? total : null;
+}
+
+/** Every agent with its health, error reason, and live activity. */
+export function stations({
+  agents = [],
+  context = [],
+  usage = [],
+  drivers = [],
+  tickets = [],
+  launches = [],
+  limits = [],
+  activeSessions = [],
+  liveActivity = {},
+  sessionErrors = {},
+  sessionDetails = {},
+  queuedCounts = {},
+}, now) {
   const today = new Map(usage.map(u => [u.agent, u.today?.new ?? 0]));
-  const failed = new Set(drivers.flatMap(d => d.sessions || []).filter(s => s.state === 'error').map(s => s.agent));
+  const contextBySid = new Map(context.filter(c => c.session_id).map(c => [c.session_id, c.agent]));
+  const allDriverSessions = drivers.flatMap(d => (d.sessions || []).map(s => ({ ...s, driverName: d.name })));
+  const driverBySid = new Map(allDriverSessions.filter(s => s.id).map(s => [s.id, s]));
+
+  const launchesByAgent = new Map();
+  const launchBySid = new Map();
+  for (const l of [...launches].sort((a, b) => launchTime(b) - launchTime(a))) {
+    if (!l?.agent) continue;
+    if (!launchesByAgent.has(l.agent)) launchesByAgent.set(l.agent, []);
+    launchesByAgent.get(l.agent).push(l);
+    if (l.session_id && !launchBySid.has(l.session_id)) launchBySid.set(l.session_id, l.agent);
+  }
+  const ownerMaps = { contextBySid, driverBySid, launchBySid };
+
+  const driverErrorsByOwner = new Map();
+  for (const s of allDriverSessions) {
+    if (s.state !== 'error' && s.alive !== false) continue;
+    const owner = resolveSessionOwner(s, ownerMaps);
+    if (!owner) continue;
+    if (!driverErrorsByOwner.has(owner)) driverErrorsByOwner.set(owner, []);
+    driverErrorsByOwner.get(owner).push(s);
+  }
+  const activeByAgent = new Map();
+  for (const s of activeSessions) {
+    const owner = resolveSessionOwner(s, ownerMaps);
+    if (!owner) continue;
+    if (!activeByAgent.has(owner)) activeByAgent.set(owner, []);
+    activeByAgent.get(owner).push(s);
+  }
+  const ticketById = new Map(tickets.map(t => [t.id, t]));
   const blockedOn = new Map(tickets.filter(t => t.state === 'blocked').map(t => [t.hops?.at(-1)?.agent, t]));
+  const runningTicketByAgent = new Map(tickets.filter(t => t.state === 'open' && t.hops?.at(-1)?.state === 'running').map(t => [t.hops.at(-1).agent, t]));
+
   return agents.filter(a => a.agent !== HUMAN).map(a => {
     const rows = context.filter(c => c.agent === a.agent);
+    const activeRows = activeByAgent.get(a.agent) || [];
+    const workingActive = activeRows.find(x => x.state === 'working') || null;
     const row = rows.find(c => !c.idle) || rows.sort((x, y) => ms(y.last_at) - ms(x.last_at))[0] || null;
+    const currentSid = workingActive?.id || row?.session_id || null;
     const role = mainRole(a);
     const job = jobOf(role);
     const lastAt = row?.last_at ? ms(row.last_at) : 0;
+    const activeAt = Math.max(0, ...activeRows.map(x => ms(x.time?.updated || x.time?.busy || 0)));
+    const liveCandidates = [liveActivity[a.agent], currentSid ? liveActivity[currentSid] : null, row?.session_id ? liveActivity[row.session_id] : null].filter(Boolean);
+    const live = liveCandidates.sort((x, y) => (y.at || 0) - (x.at || 0))[0] || null;
+    const detail = (currentSid && sessionDetails[currentSid]) || (row?.session_id && sessionDetails[row.session_id]) || null;
+    const liveAt = Math.max(live?.at ? ms(live.at) : 0, detail?.at ? ms(detail.at) : 0);
+    const activityAt = Math.max(lastAt, activeAt, liveAt);
     const benched = Boolean(role) && !(a.roles || []).some(isOn);
+
+    // Check latest launch & session-message errors (within last 24h)
+    const agentLaunchList = launchesByAgent.get(a.agent) || [];
+    const latestLaunch = agentLaunchList[0] || null;
+    const launchErrList = agentLaunchList.filter(l => l.state === 'failed' || l.state === 'timeout');
+    const recentLaunchErr = launchErrList[0] || null;
+    const launchErrAt = recentLaunchErr ? launchTime(recentLaunchErr) : 0;
+    const newerSuccess = latestLaunch && latestLaunch.state === 'done' && launchTime(latestLaunch) > launchErrAt;
+    const newerSessionOrTurn = Boolean(row?.session_id && recentLaunchErr?.session_id && row.session_id !== recentLaunchErr.session_id && lastAt > launchErrAt);
+    const workingSinceErr = Boolean(workingActive && ms(workingActive.time?.busy || workingActive.time?.started || workingActive.time?.created || 0) > launchErrAt)
+      || Boolean(row && !row.idle && lastAt > launchErrAt);
+    const detailClearedErr = Boolean(detail && !detail.error && detail.okAt > launchErrAt);
+    const activeLaunchErr = recentLaunchErr && !newerSuccess && !newerSessionOrTurn && !workingSinceErr && !detailClearedErr && (now - launchErrAt < DAY_MS) ? recentLaunchErr : null;
+
+    // Match driver errors ONLY to this agent's current session, and clear them once a newer turn succeeded.
+    const ownerErrs = driverErrorsByOwner.get(a.agent) || [];
+    const candidateDrvErr = ownerErrs.find(s => !s.id || !row?.session_id || s.id === row.session_id) || null;
+    const drvLaunch = candidateDrvErr?.id ? agentLaunchList.find(l => l.session_id === candidateDrvErr.id && (l.state === 'failed' || l.state === 'timeout')) : null;
+    const drvErrAt = candidateDrvErr ? Math.max(drvLaunch ? launchTime(drvLaunch) : 0, ms(candidateDrvErr.createdAt || 0)) : 0;
+    const drvCleared = Boolean(candidateDrvErr && drvErrAt > 0 && (
+      (latestLaunch && latestLaunch.state === 'done' && launchTime(latestLaunch) > drvErrAt)
+      || (detail && !detail.error && detail.okAt > drvErrAt)
+      || (workingActive && ms(workingActive.time?.busy || workingActive.time?.started || workingActive.time?.created || 0) > drvErrAt)
+    ));
+    const currentDrvErr = drvCleared ? null : candidateDrvErr;
+    const pastDrvErrs = ownerErrs.filter(s => s !== currentDrvErr);
+
+    const sessErr = (currentSid && sessionErrors[currentSid]) || (row?.session_id && sessionErrors[row.session_id]) || null;
+    const activeSessErr = sessErr && (!workingActive || sessErr.at >= ms(workingActive.time?.busy || 0)) ? sessErr : null;
+
+    const hasFailure = Boolean(currentDrvErr || activeLaunchErr || activeSessErr);
+    const isWorkingRaw = (Boolean(row && !row.idle) || Boolean(workingActive)) && a.lane_up !== false;
     const state = a.lane_up === false ? 'down'
-      : failed.has(a.agent) ? 'failed'
+      : hasFailure ? 'failed'
       : blockedOn.has(a.agent) ? 'blocked'
-      : row && !row.idle ? (lastAt && now - lastAt > STUCK_MS ? 'stuck' : 'working')
+      : isWorkingRaw ? (activityAt && now - activityAt > STUCK_MS ? 'stuck' : 'working')
       : benched ? 'benched' : 'idle';
-    // `state` is the worst thing true of an agent. An agent can be on a turn and blocked at once, so those are also kept apart.
-    const working = !['down', 'failed'].includes(state) && !!row && !row.idle, blocked = state === 'blocked';
+    const working = !['down', 'failed'].includes(state) && (Boolean(row && !row.idle) || Boolean(workingActive));
+    const blocked = state === 'blocked';
+
+    // Pick clearest primary failure reason for this agent, with time, job/ticket, and reset info
+    let issue = null;
+    if (a.lane_up === false) {
+      issue = { text: `${row?.lane || a.lane || 'Lane'} is down`, raw: 'lane_up: false', source: 'agents', at: now };
+    } else if (activeSessErr) {
+      issue = {
+        text: humanError(activeSessErr.message || activeSessErr.type),
+        raw: activeSessErr.message || activeSessErr.type,
+        source: 'session',
+        at: activeSessErr.at,
+        sessionId: currentSid,
+        ticket: row?.last_ticket || blockedOn.get(a.agent)?.id || null,
+      };
+    } else if (activeLaunchErr) {
+      const drvNote = currentDrvErr?.alive === false ? ' · CLI process dead (alive: false)' : '';
+      issue = {
+        text: `${humanError(activeLaunchErr.error || activeLaunchErr.state)}${drvNote}`,
+        raw: activeLaunchErr.error || activeLaunchErr.state,
+        source: 'launch',
+        at: launchErrAt,
+        sessionId: activeLaunchErr.session_id || currentSid,
+        ticket: activeLaunchErr.ticket || row?.last_ticket || null,
+      };
+    } else if (currentDrvErr) {
+      const raw = currentDrvErr.last_error || drvLaunch?.error || (currentDrvErr.alive === false ? 'CLI process dead (alive: false)' : 'Driver session in error state');
+      issue = {
+        text: humanError(raw),
+        raw,
+        source: currentDrvErr.last_error ? 'driver' : drvLaunch ? 'launch' : 'driver',
+        at: drvErrAt || now,
+        sessionId: currentDrvErr.id,
+        ticket: drvLaunch?.ticket || row?.last_ticket || null,
+      };
+    }
+    if (issue) {
+      if (issue.text === 'Usage limit reached') {
+        const resets = limitResetFor(a.model, issue.raw, limits, now);
+        if (resets) issue.text = `Usage limit reached (resets ${resets})`;
+      }
+      if (issue.ticket && ticketById.has(issue.ticket)) {
+        issue.ticketText = firstLine(ticketById.get(issue.ticket).request);
+      }
+    }
+
+    const recentFailures = [
+      ...(activeSessErr ? [{ at: activeSessErr.at, text: humanError(activeSessErr.message || activeSessErr.type), raw: activeSessErr.message || activeSessErr.type, source: 'session' }] : []),
+      ...launchErrList.slice(0, 4).map(l => ({ at: launchTime(l), text: humanError(l.error || l.state), raw: l.error || l.state, source: 'launch', sessionId: l.session_id, ticket: l.ticket || null })),
+      ...pastDrvErrs.map(d => {
+        const ml = launches.find(l => l.session_id === d.id && (l.state === 'failed' || l.state === 'timeout'));
+        const raw = d.last_error || ml?.error || (d.alive === false ? 'CLI process dead (alive: false)' : `Driver session ${d.id} in error`);
+        return { at: Math.max(ml ? launchTime(ml) : 0, ms(d.createdAt || 0)), text: `${humanError(raw)} (older session)`, raw, source: 'driver', sessionId: d.id };
+      }),
+    ].sort((x, y) => y.at - x.at).slice(0, 5);
+
+    const drvMatch = currentSid ? driverBySid.get(currentSid) : null;
+    const rawTokens = row?.tokens;
+    const fallbackTokens = rawTokens === null || rawTokens === undefined ? driverTokens(drvMatch) : null;
+    const tokensKnown = (rawTokens !== null && rawTokens !== undefined) || fallbackTokens !== null;
+    const tokens = rawTokens !== null && rawTokens !== undefined ? rawTokens : fallbackTokens;
+
+    const allSessions = new Set([...(row?.session_id && activeRows.length ? [row.session_id] : []), ...rows.filter(r => r.session_id && !r.idle).map(r => r.session_id), ...activeRows.map(x => x.id)]);
+    const runningLaunch = agentLaunchList.find(l => l.state === 'running') || null;
+    const runningTicket = runningTicketByAgent.get(a.agent) || null;
+    const dirCwd = live?.cwd || workingActive?.location?.directory || null;
+    let nowDoing = null;
+    if (working) {
+      const liveFresh = live && (!detail?.nowAt || (live.at || 0) >= detail.nowAt);
+      if (liveFresh && (live.kind !== 'step' || !detail?.nowLabel)) {
+        nowDoing = live;
+      } else if (detail?.nowLabel) {
+        nowDoing = { label: detail.nowLabel, at: detail.nowAt || lastAt, cwd: dirCwd };
+      } else if (live) {
+        nowDoing = live;
+      } else if (runningTicket) {
+        nowDoing = { label: `${runningTicket.id}: ${firstLine(runningTicket.request)}`, at: ms(runningTicket.hops?.at(-1)?.started || lastAt), cwd: dirCwd };
+      } else if (runningLaunch?.ticket) {
+        nowDoing = { label: `working on ${runningLaunch.ticket}`, at: launchTime(runningLaunch) || lastAt, cwd: dirCwd };
+      } else if (workingActive) {
+        nowDoing = { label: `active in ${shortDir(dirCwd) || 'session'}`, at: ms(workingActive.time?.updated || workingActive.time?.busy || lastAt), cwd: dirCwd };
+      } else {
+        nowDoing = { label: 'turn running', at: lastAt };
+      }
+    }
+
     return {
       id: a.agent, name: a.agent, role, job, on: !benched, hasRole: Boolean(role), column: columnOf(role), state, working, blocked,
-      model: a.model || 'unknown model', lane: row?.lane || a.lane || '', avatar: a.avatar || null,
-      session: row?.session_id || null, tokens: row?.tokens ?? 0, limit: row?.limit || 150_000,
-      today: today.get(a.agent) ?? null, lastAt, ticket: blockedOn.get(a.agent)?.id || row?.last_ticket || null,
+      model: a.model || 'unknown model', lane: row?.lane || workingActive?.driver || a.lane || '', avatar: a.avatar || null,
+      session: currentSid, tokens, tokensKnown, limit: row?.limit || 150_000,
+      today: today.get(a.agent) ?? null, lastAt, activityAt, ticket: blockedOn.get(a.agent)?.id || runningTicket?.id || runningLaunch?.ticket || row?.last_ticket || null,
+      issue, recentFailures, nowDoing,
+      activeCount: allSessions.size,
+      queuedCount: queuedCounts[a.agent] ?? null,
+      cwd: dirCwd,
     };
   });
 }
@@ -262,6 +541,135 @@ export function needs({ permissions = [], tickets = [], handshakes = [], inbox =
     ...handshakes.filter(m => m.recipient === HUMAN && !['acked', 'dead'].includes(m.state) && !matched.has(m.msg_id)).map(m => ({ id: m.msg_id, key: `question:${m.msg_id}`, kind: 'Question', agent: m.sender, text: firstLine(m.topic), at: ms(m.created_at), action: 'Answer' })),
     ...handshakes.filter(m => m.state === 'dead').map(m => ({ id: m.msg_id, key: `dead:${m.msg_id}`, kind: 'Undelivered', agent: m.recipient, text: firstLine(m.topic), at: ms(m.created_at), action: 'Follow up' })),
   ];
+}
+
+/** Unified list of real problems across launches, work-log, escalated/dead handshakes, session errors, and limits. */
+export function incidents({ launches = [], workLogErrors = [], workLog = [], handshakes = [], sessionErrors = {}, limitsErrors = [], limitsWarnings = [], drivers = [], context = [] }, now) {
+  const out = [];
+  const contextBySid = new Map(context.filter(c => c.session_id).map(c => [c.session_id, c.agent]));
+  const driverBySid = new Map(drivers.flatMap(d => (d.sessions || []).map(s => [s.id, s])).filter(([id]) => id));
+  const launchBySid = new Map();
+  for (const l of [...launches].sort((a, b) => launchTime(b) - launchTime(a))) {
+    if (l.session_id && l.agent && !launchBySid.has(l.session_id)) launchBySid.set(l.session_id, l.agent);
+  }
+  for (const l of launches) {
+    if (l.state !== 'failed' && l.state !== 'timeout') continue;
+    const at = launchTime(l);
+    if (at && now - at > 48 * 3600_000) continue;
+    out.push({
+      id: `launch:${l.id}`,
+      at,
+      kind: 'problem',
+      badge: l.state === 'timeout' ? 'timeout' : 'failed turn',
+      agent: l.agent,
+      ticket: l.ticket || null,
+      routeText: l.agent,
+      text: humanError(l.error || l.state),
+      detail: l.error || '',
+    });
+  }
+  for (const w of workLogErrors) {
+    const at = ms(w.at || 0);
+    if (at && now - at > 48 * 3600_000) continue;
+    out.push({
+      id: `wlerr:${w.id}`,
+      at,
+      kind: 'problem',
+      badge: w.kind || 'work error',
+      agent: w.agent || null,
+      routeText: w.agent || 'fleet',
+      text: humanError(w.explanation || w.kind),
+      detail: w.explanation || '',
+    });
+  }
+  for (const w of workLog) {
+    if (!['failed', 'blocked', 'refused'].includes(w.status)) continue;
+    const at = ms(w.at || 0);
+    out.push({
+      id: `wl:${w.item_id}:${w.seq}`,
+      at,
+      kind: 'problem',
+      badge: w.status,
+      agent: w.agent || null,
+      routeText: w.agent || w.item_id,
+      text: humanError(w.explanation || w.reason || w.status),
+      detail: w.explanation || '',
+    });
+  }
+  for (const m of handshakes) {
+    if (m.state !== 'escalated' && m.state !== 'dead') continue;
+    const at = ms(m.updated_at || m.created_at || 0);
+    if (at && now - at > 48 * 3600_000) continue;
+    const detail = m.detail && m.detail !== 'admitted' ? humanError(m.detail) : (m.state === 'dead' ? 'undelivered' : 'no reply before escalation');
+    out.push({
+      id: `hs:${m.msg_id}`,
+      at,
+      kind: 'problem',
+      badge: m.state,
+      from: m.sender,
+      to: m.recipient,
+      agent: m.recipient,
+      routeText: `${m.sender || '?'} → ${m.recipient}`,
+      text: `${detail}${m.topic ? ` — ${firstLine(m.topic)}` : ''}`,
+      detail: m.detail || m.topic || '',
+    });
+  }
+  for (const [sid, err] of Object.entries(sessionErrors)) {
+    const agent = err.agent || contextBySid.get(sid) || null;
+    out.push({
+      id: `sesserr:${sid}:${err.at}`,
+      at: ms(err.at || now),
+      kind: 'problem',
+      badge: 'turn error',
+      agent,
+      routeText: agent || sid,
+      text: humanError(err.message || err.type),
+      detail: err.message || '',
+    });
+  }
+  for (const d of drivers) {
+    for (const s of d.sessions || []) {
+      if (s.state !== 'error' && s.alive !== false) continue;
+      const owner = resolveSessionOwner({ ...s, driverName: d.name }, { contextBySid, driverBySid, launchBySid });
+      if (!launches.some(l => l.session_id === s.id && (l.state === 'failed' || l.state === 'timeout'))) {
+        out.push({
+          id: `drverr:${s.id || owner}`,
+          at: ms(s.createdAt || now),
+          kind: 'problem',
+          badge: 'driver error',
+          agent: owner,
+          routeText: owner || d.name,
+          text: humanError(s.last_error || (s.alive === false ? 'CLI process dead (alive: false)' : 'Driver session error')),
+          detail: s.last_error || `session ${s.id || ''}`,
+        });
+      }
+    }
+  }
+  for (const e of limitsErrors) {
+    out.push({
+      id: `limerr:${e.provider}`,
+      at: ms(e.at || now),
+      kind: 'problem',
+      badge: 'quota probe',
+      agent: null,
+      routeText: e.provider || 'limits',
+      text: humanError(e.error),
+      detail: e.error || '',
+    });
+  }
+  for (const w of limitsWarnings) {
+    out.push({
+      id: `limwarn:${w.provider}:${w.window}`,
+      at: ms(w.read_at || now),
+      kind: 'problem',
+      badge: 'quota warn',
+      agent: null,
+      routeText: `${w.provider}${w.group ? ` (${w.group})` : ''}`,
+      text: `${w.window} limit at ${w.used_percent}%`,
+      detail: w.resets_at ? `Resets ${until(w.resets_at, now)}` : '',
+    });
+  }
+  return out.sort((a, b) => b.at - a.at);
 }
 
 /** Agents worth showing by default: active in the last day, in trouble, or on a line. */
