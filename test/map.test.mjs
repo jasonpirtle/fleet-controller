@@ -56,19 +56,40 @@ test('ticket seats are distinct per project and session, without aliasing named 
   assert.deepEqual(seats.map(s => [s.name, s.workspace, s.stage, s.ticket, s.session]), [
     ['fe', 'api', 'build', 'tkt_api', 'sid-api'],
     ['fe', 'web', 'test', 'tkt_web', 'sid-web'],
+    ['pe', 'old', 'build', 'tkt_ended', 'sid-ended'],
+    ['fe', 'next', 'build', 'tkt_next', 'sid-old'],
     ['pt', 'next', 'test', 'tkt_next', 'sid-next'],
   ]);
-  assert.ok(seats.every(s => s.working && s.state === 'working' && !s.blocked));
+  assert.ok(seats.filter(s => s.working).every(s => s.state === 'working' && !s.blocked));
+  assert.ok(seats.filter(s => s.done).every(s => s.state === 'done'));
   assert.equal(ticketSeats([{ id: 'tkt_named_seat', state: 'open', hops: [{ agent: 'fe-agent', state: 'running' }] }], agents).length, 0);
   const mapped = stations({ agents, tickets, context: [{ agent: 'fe-agent', session_id: 'named-session', idle: true, last_at: now }] }, now);
   assert.equal(mapped.find(s => s.id === 'fe-agent').session, 'named-session');
   assert.ok(!mapped.find(s => s.id === 'fe-agent').seat);
-  assert.equal(mapped.filter(s => s.seat).length, 3);
+  assert.equal(mapped.filter(s => s.seat).length, 5);
 });
 
 test('sample data has two projects being worked by the same ticket seat', () => {
   const seats = stations(data, now).filter(s => s.seat && s.name === 'fe');
-  assert.deepEqual(seats.map(s => [s.workspace, s.ticket]).sort(), [['sample-api', 'tkt_sample1'], ['sample-web', 'tkt_sample5']]);
+  assert.deepEqual(seats.filter(s => s.working).map(s => [s.workspace, s.ticket]).sort(), [['sample-api', 'tkt_sample1'], ['sample-flow', 'tkt_sample_flow'], ['sample-web', 'tkt_sample5']]);
+});
+
+test('ticket hand-offs create ticket-scoped seat routes and preserve sender identity', () => {
+  const ticket = { id: 'flow', workspace: 'one', from: 'claude-code-jay-session', request: 'Flow', state: 'open', hops: [
+    { agent: 'pm', state: 'done', started: now - 4000 },
+    { agent: 'fe', state: 'done', started: now - 3000 },
+    { agent: 'pt', state: 'done', started: now - 2000 },
+    { agent: 'fe', state: 'running', started: now - 1000 },
+  ] };
+  const seats = ticketSeats([ticket], [], now);
+  const route = moves({ tickets: [ticket] });
+  assert.deepEqual(seats.map(s => [s.name, s.done]), [['pm', true], ['fe', false], ['pt', true]]);
+  assert.deepEqual([...route].reverse().map(m => [m.from, m.to]), [['claude-code-jay-session', 'pm'], ['pm', 'fe'], ['fe', 'pt'], ['pt', 'fe']]);
+  assert.ok(route.every(m => m.sender === 'claude-code-jay-session'));
+  assert.equal(lines(route, now).length, 4);
+  assert.equal(ticketSeats([{ ...ticket, id: 'cancel', state: 'cancelled' }], [], now).length, 0);
+  assert.equal(ticketSeats([{ ...ticket, id: 'finished', state: 'done', finished_at: now - 31 * 60_000 }], [], now).length, 0);
+  assert.equal(ticketSeats([{ ...ticket, id: 'recent', state: 'done', finished_at: now - 29 * 60_000 }], [], now).length, 3);
 });
 
 test('ticket stages and messages both become moves, newest first', () => {

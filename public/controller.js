@@ -119,6 +119,7 @@ const rememberAgentFilter = () => {
   localStorage.setItem('fleet-controller-agent-project', filter.project);
 };
 function filterStations(mode, all, links, now, d, project = filter.project) {
+  all = all.filter(s => !s.seat || s.working);
   if (mode === 'working') return all.filter(s => s.working);
   if (mode === 'active') return active(all, links, now);
   if (mode === 'all') return all;
@@ -126,7 +127,7 @@ function filterStations(mode, all, links, now, d, project = filter.project) {
     if (!project) return [];
     const ids = new Set();
     for (const ticket of d.tickets || []) {
-      if (ticket.state !== 'open' || ticket.workspace !== project) continue;
+      if (!['open', 'blocked'].includes(ticket.state) || ticket.workspace !== project) continue;
       for (const hop of ticket.hops || []) if (all.some(s => s.id === hop.agent)) ids.add(hop.agent);
       const seat = all.find(s => s.seat && s.ticket === ticket.id);
       if (seat) ids.add(seat.id);
@@ -297,7 +298,7 @@ function card(s, near, now) {
       ? `<p class="card-now"><span class="now-tag">${h(shortDir(s.nowDoing.cwd) || 'Now')}</span> ${h(s.nowDoing.label)}${s.nowDoing.at ? ` · ${h(ago(s.nowDoing.at, now))}` : ''}</p>`
       : `<p class="card-snippet">${h(last ? last.text : 'No hand-offs yet.')}</p>`;
   const ctxText = pct === null ? 'unknown' : `${pct}%${pct >= 100 ? ' · over limit' : ''}`;
-  const spokenLabel = [s.name, s.job, spoken(s), s.seat ? `${s.workspace}, ${s.stage}, ${s.ticket}` : null, pct === null ? 'context unknown' : `${pct}% of context used`].filter(Boolean).join(', ');
+  const spokenLabel = [s.name, s.job, s.seat ? (s.working ? 'Working' : 'Done') : spoken(s), s.seat ? `${s.workspace}, ${s.stage}, ${s.ticket}` : null, pct === null ? 'context unknown' : `${pct}% of context used`].filter(Boolean).join(', ');
   return `<article class="card${s.id === selected ? ' selected' : ''}${near.has(s.id) || c || s.working ? '' : ' dim'}${c?.tone === 'crit' ? ' is-crit' : ''}${s.working ? ' is-working' : ''}${s.blocked ? ' is-blocked' : ''}" role="button" tabindex="0" data-agent="${h(s.id)}" data-focus="card-${h(s.id)}" aria-pressed="${s.id === selected}" aria-label="${h(spokenLabel)}">
     <div class="card-top"><div class="card-id">${face(s, 'avatar')}<div><div class="card-name-row"><span class="card-name" title="${h(s.name)}">${h(s.name)}</span>${s.job ? ` <span class="agent-job" title="${h(s.job)}">${h(s.job)}</span>` : ''}</div><div class="card-role">${h(modelOf(s))}</div></div></div></div>
     <div class="card-badges">${pills(s)}${extraBadges}<span class="age">${actAge ? h(ago(actAge, now)) : ''}</span>${s.ticket ? `<span class="pill neutral mono" title="${h(s.ticket)}">${h(s.ticket.slice(0, 16))}${s.ticket.length > 16 ? '…' : ''}</span>` : ''}</div>
@@ -324,27 +325,32 @@ function drawBoard(now) {
 
 function drawTopology() {
   const canvas = $('topo'), scrollTop = canvas.scrollTop, scrollLeft = canvas.scrollLeft;
+  const topologyAll = filter.show === 'working' || filter.show === 'ateam'
+    ? view.shown
+    : [...view.shown, ...view.all.filter(s => s.seat && !s.working && (filter.show !== 'project' || s.workspace === filter.project))];
   put($('topo-agent-filters'), agentFilterControls('topology', view.all, view.links, Date.now(), view.d));
   put($('topo-chips'), chips('topo', [['all', 'All flows'], ['ticket', '<span class="dot info"></span>Tickets'], ['msg', '<span class="dot msg"></span>Messages']]) + (SAMPLE ? '<button type="button" class="chip primary" id="simulate">Simulate a hand-off</button>' : ''));
-  if (filter.show === 'project' && !view.shown.length) {
+  if (filter.show === 'project' && !topologyAll.length) {
     put($('topo'), `<p class="lane-empty project-empty">${filter.project ? `No agents are on open tickets in ${h(filter.project)}.` : 'Choose a project to see its open-ticket agents.'}</p>`);
     return;
   }
   const links = view.links.filter(l => filter.topo === 'all' || kindOf(l) === filter.topo);
   const box = canvas.getBoundingClientRect();
-  const L = layout(view.shown, { minWidth: canvas.clientWidth || box.width, minHeight: canvas.clientHeight || box.height }), places = new Map(L.nodes.map(n => [n.id, n]));
+  const L = layout(topologyAll, { minWidth: canvas.clientWidth || box.width, minHeight: canvas.clientHeight || box.height }), places = new Map(L.nodes.map(n => [n.id, n]));
   const touches = l => l.from === selected || l.to === selected, near = new Set([selected, ...links.filter(touches).flatMap(l => [l.from, l.to])]), taken = [];
   const edges = links.map(l => {
     const a = places.get(l.from), b = places.get(l.to);
     if (!a || !b) return '';
     const c = curve(a, b, l.kind, { others: L.nodes.filter(n => n !== a && n !== b), width: L.width, height: L.height, taken }), kind = kindOf(l);
-    return { hot: touches(l), html: `<path class="t-edge ${kind}${kind === 'msg' ? ' dash' : ''}${touches(l) ? ' hot' : ' dim'}" data-key="${h(l.key)}" d="${c.d}" marker-end="url(#ar-${kind})"><title>${h(`${labelOf(l.from)} to ${labelOf(l.to)}: ${l.text}`)}</title></path>` };
+    const sender = l.kind === 'ticket' && l.from === HUMAN ? l.sender : null;
+    const title = sender ? `${HUMAN_NAME} (sender: ${sender}) to ${labelOf(l.to)}: ${l.text}` : `${labelOf(l.from)} to ${labelOf(l.to)}: ${l.text}`;
+    return { hot: touches(l), html: `<path class="t-edge ${kind}${kind === 'msg' ? ' dash' : ''}${l.kind === 'ticket' && l.at === Math.max(...view.links.filter(x => x.ticket === l.ticket).map(x => x.at)) ? ' newest' : ''}${touches(l) ? ' hot' : ' dim'}" data-key="${h(l.key)}" d="${c.d}" marker-end="url(#ar-${kind})" aria-label="${h(title)}"><title>${h(title)}</title></path>` };
   }).filter(Boolean).sort((a, b) => a.hot - b.hot);
   put(canvas, `<svg viewBox="0 0 ${L.width} ${L.height}" id="topoSvg" width="${L.width}" height="${L.height}" role="group" aria-label="Agents and the work moving between them"><defs>${[['ticket', '#38bdf8'], ['msg', '#a78bfa']].map(([k, c]) => `<marker id="ar-${k}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1.3 8.8 5 0 8.7z" fill="${c}"/></marker>`).join('')}</defs>
     ${L.columns.map(c => `<text class="t-col" x="${c.x}" y="26">${c.name}</text>`).join('')}<g id="edges">${edges.map(e => e.html).join('')}</g>
     ${L.nodes.map(n => {
       const x = n.x - SIZE.w / 2, y = n.y - SIZE.h / 2, you = n.state === 'you', c = you ? null : condition(n);
-      const cls = `t-node${near.has(n.id) || c || n.working ? '' : ' dim'}${n.id === selected ? ' selected' : ''}${c?.tone === 'crit' ? ' crit' : ''}${n.working ? ' working' : ''}${n.blocked ? ' blocked' : ''}`;
+      const cls = `t-node${near.has(n.id) || c || n.working ? '' : ' dim'}${n.id === selected ? ' selected' : ''}${c?.tone === 'crit' ? ' crit' : ''}${n.working ? ' working' : ''}${n.done ? ' done' : ''}${n.blocked ? ' blocked' : ''}`;
       const shorten = (text, max) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
       const name = shorten(n.name, 18);
       const job = !you && !n.seat && n.job ? shorten(n.job, 22) : null;
@@ -352,12 +358,12 @@ function drawTopology() {
       const box = (kind, gap) => `<rect class="${kind}" x="${x - gap}" y="${y - gap}" width="${SIZE.w + gap * 2}" height="${SIZE.h + gap * 2}" rx="${11 + gap}"/>`;
       // Working with something wrong takes two lines: both words and the percentage do not fit on one.
       const ctxLbl = n.tokensKnown === false || n.tokens === null ? 'unknown' : `${used(n)}%`;
-      const says = you ? ['Requests, answers'] : [...(n.working && c ? ['Working'] : []), `${c?.text || running(n)} · ${ctxLbl}`];
+      const says = you ? ['Requests, answers'] : n.seat ? [n.working ? 'Working' : 'Done', `${n.stage} · ${n.ticket}`] : [...(n.working && c ? ['Working'] : []), `${c?.text || running(n)} · ${ctxLbl}`];
       const top = n.seat ? n.y - 17 : job ? (says.length > 1 ? n.y - 18 : n.y - 14) : (says.length > 1 ? n.y - 13 : n.y - 6);
       const jobY = says.length > 1 ? n.y - 2 : n.y + 3;
       const subY = i => (job ? (says.length > 1 ? n.y + 14 + i * 14 : n.y + 21) : (says.length > 1 ? n.y + 5 + i * 15 : n.y + 15));
       const tipDetail = n.seat ? `${n.workspace} · ${n.stage} · ${n.ticket}: ${n.request}` : n.issue?.text || n.nowDoing?.label || `${spoken(n)}, ${ctxLbl}`;
-      const nodeLabel = [n.name, n.job, spoken(n), ...(n.seat ? [n.workspace, n.stage, n.ticket] : [])].filter(Boolean).join(', ');
+      const nodeLabel = [n.name, n.job, n.seat ? (n.working ? 'Working' : 'Done') : spoken(n), ...(n.seat ? [n.workspace, n.stage, n.ticket] : [])].filter(Boolean).join(', ');
       return `<g class="${cls}" ${you ? '' : `role="button" tabindex="0" data-agent="${h(n.id)}" data-focus="node-${h(n.id)}"`} aria-label="${h(you ? n.name : nodeLabel)}"><title>${h(you ? n.name : `${labelOf(n.id)} — ${tipDetail}`)}</title>${box('t-box', 0)}${n.id === selected ? box('t-ring', 4.5) : ''}${you ? '' : box('t-focus', 9)}
         ${n.blocked ? `<rect class="t-bar" x="${x + 3}" y="${y + 9}" width="4.5" height="${SIZE.h - 18}" rx="2"/><g transform="translate(${x + 10} ${top - 12})">${STOP_SIGN}</g>`
           : `<circle cx="${x + 16}" cy="${top - 5}" r="4" fill="${you ? '#eef1f6' : c ? (c.tone === 'crit' ? '#ef4444' : '#f59e0b') : n.working ? '#38bdf8' : '#22c55e'}"/>`}
@@ -417,12 +423,12 @@ function drawInspector(d, now) {
   if (!s) { put($('insp-head'), '<h2 class="insp-name">No agent selected</h2><p class="insp-sub">Pick one to control it.</p>'); put($('insp-feed'), ''); put($('dock'), ''); return; }
   if (s.seat) {
     put($('insp-head'), `<div class="insp-title-row"><div class="insp-identity">${face(s, 'insp-avatar')}<div><div class="insp-title-line"><h2 class="insp-name">${h(s.name)}</h2><span class="agent-job">${h(s.job)}</span></div><div class="insp-sub">${h(s.model)}</div></div></div></div>
-      <div class="card-badges"><span class="pill info">Working</span><span class="pill neutral">${h(s.stage)}</span></div>
+      <div class="card-badges"><span class="pill ${s.working ? 'info' : 'neutral'}">${s.working ? 'Working' : 'Done'}</span><span class="pill neutral">${h(s.stage)}</span></div>
       <p class="insp-sub">Project: ${h(s.workspace)}</p><p class="insp-sub">Ticket: ${h(s.ticket)} — ${h(s.request)}</p>`);
     put($('insp-feed'), s.session
       ? `<div class="section-kicker"><span>Ticket session</span><button type="button" class="link" data-do="read">Read its conversation</button></div>`
       : '<p class="sub-note">No session ID was provided for this ticket hop.</p>');
-    put($('dock'), s.session
+    put($('dock'), s.session && s.working
       ? `<div class="action-group"><div class="section-kicker"><span>Ticket session</span></div><div class="action-grid"><button type="button" class="act-btn stop" data-do="stop"><span>Stop this turn</span></button></div></div>`
       : '');
     return;
@@ -473,11 +479,21 @@ function draw() {
   // A redraw between mouse down and mouse up would swallow the click.
   if (down) return void setTimeout(draw, 150);
   const now = Date.now(), d = effectiveData(), all = stations(d, now), list = moves(d);
-  const seatByTicket = new Map(all.filter(s => s.seat).map(s => [s.ticket, s]));
-  const links = lines(list.map(m => {
-    const seat = seatByTicket.get(m.ticket);
-    return seat && m.to === seat.name ? { ...m, to: seat.id } : m;
-  }), now);
+  const seatsByTicketRole = new Map(all.filter(s => s.seat).map(s => [`${s.ticket}:${s.name}`, s]));
+  const finishedAt = t => {
+    const hop = t.hops?.at(-1);
+    const value = t.finished_at || t.completed_at || t.closed_at || t.updated_at || hop?.finished || hop?.ended_at;
+    return typeof value === 'number' ? value : Date.parse(value || '') || 0;
+  };
+  const visibleTicketIds = new Set((d.tickets || []).filter(t => ['open', 'blocked'].includes(t.state) || (t.state === 'done' && finishedAt(t) > 0 && now - finishedAt(t) <= 30 * 60_000)).map(t => String(t.id)));
+  const ticketMoves = list.filter(m => m.kind !== 'ticket' || visibleTicketIds.has(String(m.ticket))).map(m => {
+    if (m.kind !== 'ticket') return m;
+    const from = seatsByTicketRole.get(`${m.ticket}:${m.from}`);
+    const to = seatsByTicketRole.get(`${m.ticket}:${m.to}`);
+    const sourceExists = m.from === HUMAN || view?.all.some(s => s.id === m.from);
+    return { ...m, from: from?.id || (sourceExists ? m.from : HUMAN), to: to?.id || m.to, sender: m.sender };
+  });
+  const links = lines(ticketMoves, now);
   view = { all, list, links, shown: filterStations(filter.show, all, links, now, d), d };
   if (!all.some(s => s.id === selected)) selected = (view.shown.find(condition) || view.shown.find(s => s.state === 'working') || view.shown[0] || all[0])?.id ?? null;
   for (const t of document.querySelectorAll('.tab')) { t.classList.toggle('active', t.dataset.view === page); t.setAttribute('aria-pressed', t.dataset.view === page); }

@@ -85,24 +85,34 @@ const firstLine = text => String(text ?? '').trim().split('\n')[0].slice(0, 120)
 const TICKET_SEATS = new Set(COLUMNS.flatMap(column => column.roles));
 
 /** Ticket seats are per ticket/workspace, not named fleet agents. */
-export function ticketSeats(tickets = [], agents = []) {
+export function ticketSeats(tickets = [], agents = [], now = Date.now()) {
   const names = new Set(agents.map(a => a.agent));
   return tickets.flatMap(t => {
-    const hop = t.hops?.at(-1);
-    if (t.state !== 'open' || hop?.state !== 'running' || !TICKET_SEATS.has(hop.agent) || names.has(hop.agent)) return [];
+    const hops = t.hops || [];
+    const last = hops.at(-1);
+    const finishedAt = ms(t.finished_at || t.completed_at || t.closed_at || t.updated_at || last?.finished || last?.ended_at);
+    if (t.state === 'cancelled' || !['open', 'blocked'].includes(t.state) && !(t.state === 'done' && finishedAt > 0 && now - finishedAt <= 30 * 60_000)) return [];
     const workspace = String(t.workspace || 'Unknown project');
-    const id = `seat:${encodeURIComponent(workspace)}:${encodeURIComponent(t.id)}`;
-    const at = ms(hop.started);
-    return [{
-      id, name: hop.agent, role: null, job: jobOf(hop.agent), column: columnOf(hop.agent),
-      seat: true, workspace, stage: hop.stage || t.stage || 'unknown stage',
-      model: hop.model || 'unknown model', lane: '', session: hop.session_id || null,
-      ticket: String(t.id), request: firstLine(t.request), state: 'working', working: true, blocked: false,
-      on: true, hasRole: false, avatar: null, tokens: null, tokensKnown: false, limit: 150_000,
-      today: null, lastAt: at, activityAt: at, issue: null, recentFailures: [], activeCount: 1,
-      queuedCount: 0, cwd: null,
-      nowDoing: { label: `${t.id}: ${firstLine(t.request)}`, at, cwd: null },
-    }];
+    const byRole = new Map();
+    hops.forEach((hop, i) => {
+      if (!TICKET_SEATS.has(hop.agent) || names.has(hop.agent)) return;
+      const current = t.state === 'open' && i === hops.length - 1 && hop.state === 'running';
+      const baseId = `seat:${encodeURIComponent(workspace)}:${encodeURIComponent(t.id)}`;
+      const id = current ? baseId : `${baseId}:${encodeURIComponent(hop.agent)}`;
+      const at = ms(hop.started);
+      const seat = {
+        id, name: hop.agent, role: null, job: jobOf(hop.agent), column: columnOf(hop.agent),
+        seat: true, workspace, stage: hop.stage || t.stage || 'unknown stage',
+        model: hop.model || 'unknown model', lane: '', session: hop.session_id || null,
+        ticket: String(t.id), request: firstLine(t.request), state: current ? 'working' : 'done', working: current, blocked: current && t.state === 'blocked',
+        done: !current, on: true, hasRole: false, avatar: null, tokens: null, tokensKnown: false, limit: 150_000,
+        today: null, lastAt: at, activityAt: at, issue: null, recentFailures: [], activeCount: current ? 1 : 0,
+        queuedCount: 0, cwd: null,
+        nowDoing: current ? { label: `${t.id}: ${firstLine(t.request)}`, at, cwd: null } : null,
+      };
+      if (!byRole.has(hop.agent) || current) byRole.set(hop.agent, seat);
+    });
+    return [...byRole.values()];
   });
 }
 
@@ -445,10 +455,11 @@ export function stations({
 export function moves({ tickets = [], handshakes = [] }) {
   const out = [];
   for (const t of tickets) {
-    let from = t.from || HUMAN;
+    const sender = t.from || HUMAN;
+    let from = sender;
     for (const [i, hop] of (t.hops || []).entries()) {
       if (hop.agent !== from) {
-        out.push({ id: `${t.id}:${i}`, kind: 'ticket', from, to: hop.agent, at: ms(hop.started), text: firstLine(t.request), stage: hop.stage, ticket: t.id, state: t.state });
+        out.push({ id: `${t.id}:${i}`, kind: 'ticket', from, to: hop.agent, at: ms(hop.started), text: firstLine(t.request), stage: hop.stage, ticket: t.id, sender, state: t.state });
       }
       from = hop.agent;
     }
@@ -465,7 +476,7 @@ export function lines(list, now) {
   const by = new Map();
   for (const m of list) {
     if (now - m.at > LINE_MS) continue;
-    const key = `${m.from}>${m.to}>${m.kind}`;
+    const key = `${m.from}>${m.to}>${m.kind}${m.ticket ? `>${m.ticket}` : ''}`;
     const hit = by.get(key);
     if (hit) hit.count += 1; else by.set(key, { key, ...m, count: 1 });
   }

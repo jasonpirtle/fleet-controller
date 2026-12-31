@@ -50,6 +50,12 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
     { id: 'tkt_seat_cancelled', workspace: 'cancelled', request: 'Cancelled ticket', state: 'cancelled', hops: [{ stage: 'build', agent: 'pm', session_id: 'ses_seat_cancelled', state: 'running' }] },
     { id: 'tkt_named_fe', workspace: 'named', request: 'Named agent work', state: 'open', hops: [{ stage: 'build', agent: 'fe-agent', session_id: 'ses_named_fe', state: 'running' }] },
     { id: 'tkt_blocked_seat', workspace: 'blocked', request: 'Waiting on Jay', state: 'blocked', hops: [{ stage: 'build', agent: 'fe', session_id: 'ses_blocked', state: 'failed' }] },
+    { id: 'tkt_flow_live', workspace: 'flow', request: 'Test hand-back flow', from: 'claude-code-jay-session', state: 'open', hops: [
+      { stage: 'plan', agent: 'pm', state: 'done', session_id: 'ses_flow_pm', started: new Date(Date.now() - 4000).toISOString() },
+      { stage: 'build', agent: 'fe', state: 'done', started: new Date(Date.now() - 3000).toISOString() },
+      { stage: 'test', agent: 'pt', state: 'done', started: new Date(Date.now() - 2000).toISOString() },
+      { stage: 'build', agent: 'fe', state: 'running', session_id: 'ses_flow_fe', started: new Date(Date.now() - 1000).toISOString() },
+    ] },
   ];
   const fleet = http.createServer(async (req, res) => {
     let text = '';
@@ -264,7 +270,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.ok(!boardCard('seat:app:tkt_seat_app').includes('<img src=x'));
   assert.ok(boardCard('fe-agent').includes('tkt_named_fe'));
   assert.ok(!boardCard('fe-agent').includes('tkt_seat_app'));
-  assert.match(get('tally').textContent, /^5 working/);
+  assert.match(get('tally').textContent, /^6 working/);
   on.keydown({ key: '2', target: {}, preventDefault() {} });
   assert.ok(get('topo').innerHTML.includes('<svg viewBox='));
   assert.match(get('topo').innerHTML, /<svg viewBox="0 0 1060 \d+" id="topoSvg" width="1060" height="\d+"/);
@@ -279,6 +285,23 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   }
   assert.notEqual(topologyNode(appSeat), topologyNode(docsSeat));
   assert.ok(get('topo').innerHTML.includes('tkt_seat_app'));
+  const flowHtml = get('topo').innerHTML;
+  assert.ok(flowHtml.includes('seat:flow:tkt_flow_live'));
+  assert.ok(flowHtml.includes('Done'));
+  assert.ok(flowHtml.includes('sender: claude-code-jay-session'));
+  assert.match(flowHtml, /class="t-edge ticket[^"]*newest/);
+  assert.equal((flowHtml.match(/class="t-edge ticket/g) || []).length >= 4, true);
+  const chooseTopo = value => on.click({ target: { closest: sel => sel === '[data-filter]' ? { dataset: { filter: 'topo', value } } : null } });
+  chooseTopo('ticket');
+  assert.ok((get('topo').innerHTML.match(/class="t-edge ticket/g) || []).length >= 4);
+  assert.equal((get('topo').innerHTML.match(/class="t-edge msg/g) || []).length, 0);
+  chooseTopo('msg');
+  assert.equal((get('topo').innerHTML.match(/class="t-edge ticket/g) || []).length, 0);
+  assert.ok((get('topo').innerHTML.match(/class="t-edge msg/g) || []).length > 0);
+  chooseTopo('all');
+  on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'seat:flow:tkt_flow_live:pm' } } : null } });
+  assert.match(get('insp-feed').innerHTML, /Read its conversation/);
+  assert.doesNotMatch(get('dock').innerHTML, /data-do="stop"/);
   on.keydown({ key: 'k', ctrlKey: true, target: {}, preventDefault() {} });
   assert.ok(get('palette-list').innerHTML.includes('fe — app · tkt_seat_app'));
   on.keydown({ key: 'Escape', target: {}, preventDefault() {} });

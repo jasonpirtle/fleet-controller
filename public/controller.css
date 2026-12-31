@@ -540,6 +540,8 @@ kbd {
 .t-edge.hot { stroke-width: 2.8; opacity: 1 !important; }
 @keyframes flow { to { stroke-dashoffset: -22; } }
 .t-node { cursor: pointer; transition: opacity 0.16s; }
+.t-node.done { opacity: .66; }
+.t-edge.newest { stroke-width: 3.2; opacity: 1 !important; }
 .t-node.dim { opacity: 0.6; }
 
 /* ── Activity View ──────────────────────────────── */
