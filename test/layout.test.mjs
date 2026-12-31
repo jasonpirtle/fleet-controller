@@ -2,9 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const [css, html] = await Promise.all([
+const [css, html, controller] = await Promise.all([
   readFile(new URL('../public/controller.css', import.meta.url), 'utf8'),
   readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
+  readFile(new URL('../public/controller.js', import.meta.url), 'utf8'),
 ]);
 
 const rule = (selector, source = css) => {
@@ -48,4 +49,16 @@ test('Test mode banner preserves desktop layout and only pins the banner at narr
   assert.match(mobileLayout, /\.test-banner\s*\{\s*position:\s*sticky;\s*top:\s*0;\s*z-index:\s*30;\s*\}/);
   assert.doesNotMatch(mobileLayout, /\.topbar\s*\{[^}]*position:\s*sticky/);
   assert.match(css, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
+});
+
+test('desktop header controls and sample connection label stay on one line', () => {
+  const desktop = media('(min-width: 1061px)');
+  assert.match(desktop, /\.topbar\s*\{\s*min-width:\s*0;\s*\}/);
+  assert.match(desktop, /\.brand\s*\{\s*flex:\s*0\s+1\s+auto;\s*min-width:\s*0;\s*overflow:\s*hidden;\s*\}/);
+  assert.match(desktop, /\.cmd-btn,\s*\.tab,\s*\.brand-name\s*\{\s*white-space:\s*nowrap;\s*\}/);
+  assert.match(desktop, /\.top-right,\s*\.tabs\s*\{\s*flex-shrink:\s*0;\s*\}/);
+  assert.match(desktop, /#quota-strip\s*\{\s*min-width:\s*0;\s*flex-shrink:\s*1;\s*overflow:\s*hidden;\s*text-overflow:\s*ellipsis;\s*white-space:\s*nowrap;\s*\}/);
+  assert.match(desktop, /\.api-tag,\s*\.logo,\s*\.brand-name\s*\{\s*flex-shrink:\s*0;\s*\}/);
+  assert.match(controller, /textContent\s*=\s*'Sample data'/);
+  assert.doesNotMatch(controller, /textContent\s*=\s*'Sample data, nothing is sent'/);
 });

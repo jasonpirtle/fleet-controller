@@ -1137,3 +1137,12 @@ dialog.form { width: min(540px, calc(100% - 32px)); max-height: calc(100% - 32px
   .test-banner { padding: 12px 14px; font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } .t-pulse { display: none; } }
+
+@media (min-width: 1061px) {
+  .topbar { min-width: 0; }
+  .brand { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+  .cmd-btn, .tab, .brand-name { white-space: nowrap; }
+  .top-right, .tabs { flex-shrink: 0; }
+  #quota-strip { min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .api-tag, .logo, .brand-name { flex-shrink: 0; }
+}

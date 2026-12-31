@@ -668,7 +668,7 @@ async function refresh() {
     const { sample } = await import('./controller-sample.js');
     if (seq !== refreshSeq) return;
     if (!data.agents) data = sample();
-    $('connection').textContent = 'Sample data, nothing is sent';
+    $('connection').textContent = 'Sample data';
   } else {
     if (!bootDone) {
       bootDone = true;
