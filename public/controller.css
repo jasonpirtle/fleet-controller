@@ -46,13 +46,14 @@ button, input { font: inherit; color: inherit; }
   height: 100vh;
   min-height: 640px;
   display: grid;
-  grid-template-rows: 52px auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
 }
 
 /* ── Topbar ─────────────────────────────────────── */
 .topbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -64,6 +65,8 @@ button, input { font: inherit; color: inherit; }
 }
 .test-switch[aria-checked="true"] { background: #312e81; border-color: #818cf8; color: #fff; font-weight: 700; }
 .test-banner {
+  order: 1;
+  flex: 0 0 100%;
   padding: 9px 16px;
   background: #312e81;
   border-bottom: 2px solid #a5b4fc;
@@ -792,6 +795,7 @@ kbd {
 
 @media (max-width: 1060px) {
   .app { height: auto; overflow: visible; }
+  .topbar { position: sticky; top: 0; }
   .shell { grid-template-columns: 1fr; overflow: visible; }
   .main-pane { border-right: 0; border-bottom: 1px solid var(--border); }
   .board-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
