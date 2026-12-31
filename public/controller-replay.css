@@ -3,8 +3,18 @@
 .rp-top { display: flex; align-items: center; gap: 12px; margin: 0 -20px; padding: 10px 20px; background: #1e1b4b; border-bottom: 1px solid var(--accent); }
 .rp-banner { padding: 3px 10px; border-radius: 6px; background: var(--accent); font-size: 12px; font-weight: 700; }
 .rp-past { flex: 1; font-size: 12.5px; color: #c7d2fe; }
-.rp-pick { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--text-2); }
-.rp-pick select { flex: 0 1 620px; min-width: 0; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-elev); color: var(--text); font: inherit; }
+.rp-body { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 18px; flex: 1; min-height: 0; }
+.rp-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; overflow: auto; }
+.rp-tickets { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-elev); overflow: hidden; }
+.rp-tickets h2 { margin: 0; padding: 12px 14px; border-bottom: 1px solid var(--border); font-size: 15px; }
+#rp-tickets { overflow: auto; }
+.rp-ticket { display: grid; gap: 3px; width: 100%; padding: 10px 14px; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.rp-ticket b { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-weight: 600; overflow-wrap: anywhere; }
+.rp-ticket span { color: var(--text-2); font-size: 11.5px; }
+.rp-ticket:hover { background: var(--surface); }
+.rp-ticket[aria-current="true"] { background: var(--surface-active); box-shadow: inset 4px 0 var(--accent); }
+.rp-pick { display: flex; align-items: center; gap: 10px; }
+.rp-pick h2 { margin: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rp-ending { padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
 .rp-ending.pass { background: var(--ok-soft); color: #4ade80; } .rp-ending.fail { background: var(--crit-soft); color: #f87171; } .rp-ending.working { background: var(--info-soft); color: var(--info); }
 .rp-stage { flex: none; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-elev) radial-gradient(rgba(255,255,255,.06) 1px, transparent 1px) 0 0 / 22px 22px; overflow: hidden; }
@@ -52,7 +62,7 @@
 .rp-out.pass { color: #4ade80; } .rp-out.fail { color: #f87171; font-weight: 600; } .rp-out.working { color: var(--info); }
 .replay :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 620px) {
-  .replay { padding: 0 12px 14px; } .rp-top { margin: 0 -12px; padding: 8px 12px; } .rp-pick label { display: none; } .rp-pick select { flex: 1; }
+  .replay { padding: 0 12px 14px; } .rp-top { margin: 0 -12px; padding: 8px 12px; } .rp-body { grid-template-columns: minmax(0, 1fr); flex: none; } .rp-main { overflow: visible; } #rp-tickets { max-height: 170px; }
   .rp-steps button { grid-template-columns: 84px 1fr 48px auto; } .rp-steps button span:nth-of-type(2) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .rp-node.live .rp-glow { animation: none; } }

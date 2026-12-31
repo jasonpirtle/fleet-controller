@@ -120,12 +120,13 @@ export function createReplay({ root, app, sample = false }) {
 
   root.innerHTML = `
     <header class="rp-top"><span class="rp-banner">Replay</span><span class="rp-past">Showing the past</span><button type="button" class="chip primary" id="rp-close">Back to live</button></header>
-    <div class="rp-pick"><label for="rp-ticket">Ticket</label><select id="rp-ticket"></select><span class="rp-ending" id="rp-ending"></span></div>
+    <div class="rp-body"><nav class="rp-tickets" aria-label="Pick a ticket"><h2>Pick a ticket</h2><div id="rp-tickets"></div></nav><div class="rp-main">
+    <div class="rp-pick"><h2 id="rp-title"></h2><span class="rp-ending" id="rp-ending"></span></div>
     <div class="rp-stage" id="rp-stage"></div>
     <p class="rp-now" id="rp-now"></p><pre class="rp-note" id="rp-note" hidden></pre>
     <div class="rp-bar"><svg id="rp-track" viewBox="0 0 1000 8" preserveAspectRatio="none" aria-hidden="true"></svg><input type="range" id="rp-seek" min="0" max="1000" value="0" aria-label="Replay position"></div>
     <div class="rp-controls"><button type="button" class="chip primary" id="rp-play">Play</button><button type="button" class="chip" id="rp-problem">Next problem</button><span class="rp-speeds" role="group" aria-label="Speed">${SPEEDS.map(x => `<button type="button" class="chip" data-speed="${x}" aria-pressed="${x === 1}">${x}×</button>`).join('')}</span><time class="rp-clock" id="rp-clock"></time></div>
-    <details class="rp-list"><summary id="rp-count">Steps</summary><ol class="rp-steps" id="rp-steps"></ol></details>`;
+    <details class="rp-list"><summary id="rp-count">Steps</summary><ol class="rp-steps" id="rp-steps"></ol></details></div></div>`;
 
   /** Agents in a row (a column on a narrow screen). Sent-back arcs run on the side away from the names. */
   function drawStage() {
@@ -243,6 +244,8 @@ export function createReplay({ root, app, sample = false }) {
   async function choose(id) {
     playing = false; clearInterval(timer);
     ticket = id;
+    $('#rp-title').textContent = titleOf(tickets.find(x => x.id === id) || { id });
+    for (const b of root.querySelectorAll('[data-ticket]')) b.setAttribute('aria-current', String(b.dataset.ticket === id));
     const got = await read(id);
     if (!got) return;
     log = got; line = timeline(log); t = 0; shownStep = -2;
@@ -270,15 +273,13 @@ export function createReplay({ root, app, sample = false }) {
     tickets = (r.data || []).filter(x => x.hops?.length);
     if (!tickets.length) { $('#rp-stage').innerHTML = `<p class="rp-empty">${h(r.error || 'No tickets to replay yet.')}</p>`; return; }
     if (want && !tickets.some(x => x.id === want)) tickets.unshift({ id: want, request: want, hops: [{}] });
-    $('#rp-ticket').innerHTML = tickets.map(x => `<option value="${h(x.id)}">${h([x.workspace, titleOf(x).slice(0, 80), `${x.hops.length} steps`].filter(Boolean).join(' · '))}</option>`).join('');
+    $('#rp-tickets').innerHTML = tickets.map(x => `<button type="button" class="rp-ticket" data-ticket="${h(x.id)}"><b>${h(titleOf(x))}</b><span>${h([x.workspace, `${x.hops.length} ${x.hops.length === 1 ? 'step' : 'steps'}`, x.state === 'open' ? 'running now' : x.state].filter(Boolean).join(' · '))}</span></button>`).join('');
     const first = want || (tickets.find(x => x.state === 'done') || tickets[0]).id;
-    $('#rp-ticket').value = first;
     await choose(first);
   }
   function close() { playing = false; asked++; clearInterval(timer); root.hidden = true; app.inert = false; back?.focus?.(); }
 
   $('#rp-close').onclick = close;
-  $('#rp-ticket').onchange = e => choose(e.target.value);
   $('#rp-play').onclick = () => play(!playing);
   $('#rp-seek').oninput = e => { const to = (e.target.value / 1000) * (line?.length || 0); play(false); seek(to); }; // read first: pausing redraws the slider
   $('#rp-problem').onclick = () => {
@@ -287,6 +288,8 @@ export function createReplay({ root, app, sample = false }) {
     if (next) { play(false); seek(next.t1 - 0.05); }
   };
   root.addEventListener('click', e => {
+    const picked = e.target.closest('[data-ticket]');
+    if (picked) choose(picked.dataset.ticket);
     const jump = e.target.closest('[data-jump]'), fast = e.target.closest('[data-speed]');
     if (e.target.closest('#rp-more')) { play(false); $('#rp-note').textContent = note; $('#rp-note').hidden = !$('#rp-note').hidden; }
     if (jump) { seek(Number(jump.dataset.jump)); play(true); }
