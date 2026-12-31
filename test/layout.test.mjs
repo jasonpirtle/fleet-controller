@@ -70,3 +70,7 @@ test('topology SVG size comes from its attributes, not a CSS width or height rul
     assert.doesNotMatch(declarations, /(?:^|;)\s*(?:min-|max-)?(?:width|height)\s*:/, selector.trim());
   }
 });
+
+test('topology reserves a stable scrollbar gutter', () => {
+  assert.match(rule('.topo-canvas'), /scrollbar-gutter:\s*stable/);
+});

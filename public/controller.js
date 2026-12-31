@@ -332,7 +332,7 @@ function drawTopology() {
   }
   const links = view.links.filter(l => filter.topo === 'all' || kindOf(l) === filter.topo);
   const box = canvas.getBoundingClientRect();
-  const L = layout(view.shown, { minWidth: box.width, minHeight: box.height }), places = new Map(L.nodes.map(n => [n.id, n]));
+  const L = layout(view.shown, { minWidth: canvas.clientWidth || box.width, minHeight: canvas.clientHeight || box.height }), places = new Map(L.nodes.map(n => [n.id, n]));
   const touches = l => l.from === selected || l.to === selected, near = new Set([selected, ...links.filter(touches).flatMap(l => [l.from, l.to])]), taken = [];
   const edges = links.map(l => {
     const a = places.get(l.from), b = places.get(l.to);

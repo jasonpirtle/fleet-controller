@@ -114,8 +114,15 @@ test('sample agent filters and project picker work in Board and Topology without
   assert.ok(boardFilters.includes('sample-tools') && topoFilters.includes('sample-tools'));
   const tally = get('tally').textContent, triage = get('triage').innerHTML;
   const chooseFilter = value => on.click({ target: { closest: sel => sel === '[data-filter]' ? { dataset: { filter: 'show', value } } : null } });
+  const topo = get('topo'), oldRect = topo.getBoundingClientRect;
+  topo.clientWidth = 1100;
+  topo.clientHeight = 570;
+  topo.getBoundingClientRect = () => ({ width: 1200, height: 700 });
   press('2');
-  assert.match(get('topo').innerHTML, /<svg viewBox="0 0 1060 \d+" id="topoSvg" width="1060" height="\d+"/);
+  assert.match(get('topo').innerHTML, /<svg viewBox="0 0 1100 \d+" id="topoSvg" width="1100" height="\d+"/);
+  topo.getBoundingClientRect = oldRect;
+  topo.clientWidth = 1000;
+  topo.clientHeight = 600;
   assert.match(get('topo').innerHTML, /<rect class="t-box"[^>]*width="185" height="82"/);
   get('topo').scrollTop = 123;
   choose('anvil');
