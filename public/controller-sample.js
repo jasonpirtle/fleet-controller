@@ -7,7 +7,12 @@ export function sample(now = Date.now()) {
   const msg = (id, sender, recipient, topic, min, state = 'acked', needs = ['review'], extra = {}) => ({ msg_id: id, sender, recipient, topic, created_at: at(min), state, needs, ...extra });
   const mail = (id, min, text) => ({ id, sessionID: 'ses_human-supervisor_inbox_home', time: { created: now - min * 60_000 }, type: 'user', delivery: 'queue', payload: { text } });
   return {
-    health: { ok: true, home: 'Sample team' },
+    health: {
+      ok: true,
+      home: 'Sample team',
+      hub: { connected: true, error: '', head: 29480 },
+      work_log: { queued: 0, spooled: 0, rejected: 0, dropped: 0, last_error: null },
+    },
     agents: [
       agent('opencode-pm', 'pm', 'openai/gpt-6.2-sol', 'opencode'),
       agent('anvil', 'be', 'anthropic/claude-opus-5-6', 'claude-cli'),
@@ -20,7 +25,7 @@ export function sample(now = Date.now()) {
       agent('triage', 'triage', 'openai/gpt-6-luna', 'opencode'),
     ],
     context: [
-      ctx('opencode-pm', 96_730, true, 4, 'opencode'), ctx('anvil', 71_200, false, 1, 'claude-cli'),
+      ctx('opencode-pm', null, true, 4, 'opencode'), ctx('anvil', 71_200, false, 1, 'claude-cli'),
       ctx('wire', 128_400, true, 38, 'claude-cli'), ctx('devops-engineer', 40_482, true, 52, 'claude-cli'),
       ctx('opencode', 112_900, false, 2, 'opencode'), ctx('agy', 58_000, false, 17, 'agy'),
       ctx('po-agent', 22_300, true, 26, 'claude-cli'), ctx('triage', 163_000, true, 95, 'opencode'),
@@ -28,7 +33,44 @@ export function sample(now = Date.now()) {
     ],
     usage: [['opencode-pm', 1_921_371], ['anvil', 864_000], ['wire', 412_300], ['forge', 238_000], ['devops-engineer', 96_000], ['opencode', 1_274_081], ['agy', 205_411], ['po-agent', 88_200], ['triage', 31_000]]
       .map(([name, fresh]) => ({ agent: name, today: { new: fresh } })),
-    drivers: [],
+    drivers: [
+      { name: 'agy', sessions: [{ id: 'agy:old-devops-err', driver: 'agy', agent: 'agy', title: 'inbox-devops-engineer', state: 'error', createdAt: at(45) }] },
+    ],
+    launches: [
+      { id: 'ln_sample_1', agent: 'triage', state: 'failed', session_id: 'sample:triage', started_at: at(96), ended_at: at(95), error: "turn not accepted as primed (missing): reply must begin with 'PRIME-ID: sample-40c0f023'" },
+      { id: 'ln_sample_2', agent: 'devops-engineer', state: 'timeout', session_id: 'agy:old-devops-err', started_at: at(65), ended_at: at(55), error: 'turn stale: no session activity for 600s (session agy:old-devops-err)' },
+    ],
+    workLog: [],
+    workLogErrors: [
+      { id: 'no_ack:sample1:po-agent', at: at(14), kind: 'no_ack', agent: 'po-agent', explanation: 'session claude-cli:po-agent is busy' },
+    ],
+    limits: [
+      { provider: 'openai', group: null, window: '5h', used_percent: 84, resets_at: new Date(now + 40 * 60_000).toISOString() },
+      { provider: 'antigravity', group: 'Gemini Models', window: '5h', used_percent: 62, resets_at: new Date(now + 110 * 60_000).toISOString() },
+      { provider: 'deepseek', group: null, window: 'balance', balance: 7.02, currency: 'USD' },
+    ],
+    limitsWarnings: [{ provider: 'openai', group: null, window: '5h', used_percent: 84, resets_at: new Date(now + 40 * 60_000).toISOString() }],
+    limitsErrors: [{ provider: 'claude', error: 'no limits in the answer', at: at(3) }],
+    activeSessions: [
+      { id: 'sample:forge', agent: 'forge', state: 'working', driver: 'opencode', location: { directory: 'C:\\work\\sample-api' }, time: { updated: now - 8_000, busy: now - 120_000 } },
+      { id: 'sample:forge-2', agent: 'forge', state: 'working', driver: 'opencode', location: { directory: 'C:\\work\\sample-app' }, time: { updated: now - 35_000, busy: now - 180_000 } },
+    ],
+    queuedCounts: { 'po-agent': 4, forge: 2 },
+    liveActivity: {
+      forge: { label: 'bash: npm test', at: now - 8_000, cwd: 'C:\\work\\sample-api', kind: 'tool' },
+      opencode: { label: 'read: src/server.mjs', at: now - 5_000, cwd: 'C:\\work\\sample-api', kind: 'tool' },
+      anvil: { label: 'edit: src/routes.ts', at: now - 6_000, cwd: 'C:\\work\\sample-api', kind: 'tool' },
+    },
+    liveTrace: {
+      forge: [
+        { at: now - 8_000, badge: 'tool', text: 'bash: npm test', cwd: 'sample-api' },
+        { at: now - 35_000, badge: 'edit', text: 'edit: src/inboxes.mjs', cwd: 'sample-api' },
+      ],
+      anvil: [
+        { at: now - 6_000, badge: 'tool', text: 'edit: src/routes.ts', cwd: 'sample-api' },
+      ],
+    },
+    sessionErrors: {},
     permissions: [{ id: 'per_1', driver: 'claude', sessionId: 'sample:anvil', title: 'anvil wants to run: npm install' }],
     tickets: [
       { id: 'tkt_sample1', request: 'Keep a clear request when an agent is busy', from: 'human-supervisor', state: 'open', stage: 'test', hops: [hop('route', 'opencode-pm', 64), hop('build', 'anvil', 51), hop('test', 'opencode', 6, 'running')] },
