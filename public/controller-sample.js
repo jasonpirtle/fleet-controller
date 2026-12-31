@@ -78,7 +78,7 @@ export function sample(now = Date.now()) {
       ],
     },
     sessionErrors: {},
-    permissions: [{ id: 'per_1', driver: 'claude', sessionId: 'sample:anvil', title: 'anvil wants to run: npm install' }],
+    permissions: [{ id: 'per_1', agent: 'anvil', driver: 'claude', sessionId: 'sample:anvil', title: 'anvil wants to run: npm install' }],
     tickets: [
       { id: 'tkt_sample1', workspace: 'sample-api', request: 'Keep a clear request when an agent is busy', from: 'human-supervisor', state: 'open', stage: 'build', hops: [hop('route', 'opencode-pm', 64), hop('build', 'anvil', 51), hop('build', 'fe', 6, 'running', { session_id: 'sample:seat:fe:api', model: 'openai/gpt-6.2-sol' })] },
       { id: 'tkt_sample2', workspace: 'sample-agents', request: 'Show tokens used on the Agents page', from: 'human-supervisor', state: 'blocked', stage: 'build', error: 'wire needs a decision: 7 days or 30 days of usage?', hops: [hop('route', 'opencode-pm', 120), hop('build', 'wire', 40, 'failed')] },
@@ -102,4 +102,31 @@ export function sample(now = Date.now()) {
       mail('msg_sample_m4', 25, 'From: po-agent | Re: m4\nMerge now, or wait for the release note?\n[fleet-admission:11111111-2222-3333-4444-555555555555]'),
     ],
   };
+}
+
+/** Sample-only conversations, newest first to match the session messages route. */
+export function sampleConversation(agentId, now = Date.now()) {
+  const m = (min, obj) => ({ ...obj, time: { ...(obj.time || {}), created: now - min * 60_000, ...(obj.time?.completed ? { completed: now - (min - 1) * 60_000 } : {}) } });
+  if (agentId.startsWith('seat:')) {
+    return [
+      m(2, { id: `seat_${agentId}_reply`, type: 'assistant', agent: 'ticket-seat', content: [{ type: 'text', text: `Sample ticket conversation for \`${agentId}\`. This seat is read-only.` }] }),
+      m(4, { id: `seat_${agentId}_request`, type: 'user', text: 'Please review this ticket hand-off.' }),
+    ];
+  }
+  const convos = {
+    anvil: [
+      m(2, { id: 'sm_a3', type: 'assistant', agent: 'anvil', model: { id: 'claude-opus-5-6' }, content: [{ type: 'text', text: 'Working on **branch** `fix/handshake-retry`.\n\n- Ran `npm test` — 45 passed\n- Waiting on Jay confirmation for the error copy.' }] }),
+      m(3, { id: 'sm_a2', type: 'assistant', agent: 'anvil', model: { id: 'claude-opus-5-6' }, tokens: { input: 4200, output: 310 }, time: { completed: true }, content: [{ type: 'tool', id: 'tc1', name: 'bash', state: { status: 'completed', input: { command: 'npm test' }, content: [{ text: 'pass 45\nfail 0' }], metadata: { exit: 0 } } }, { type: 'text', text: 'All tests pass locally. Ready for review.' }] }),
+      m(4, { id: 'sm_a1', type: 'user', text: 'Check `tkt_sample1` status and run the test suite.' }),
+    ],
+    triage: [
+      m(95, { id: 'sm_t2', type: 'idle', outcome: 'failed', error: { type: 'prime.missing', message: "turn not accepted as primed (missing): reply must begin with 'PRIME-ID: ptc-40c0f023'" } }),
+      m(96, { id: 'sm_t1', type: 'user', text: 'Classify the two escalated messages from opencode-pm.' }),
+    ],
+    forge: [
+      m(2, { id: 'sm_f2', type: 'assistant', agent: 'forge', model: { id: 'gpt-6.2-sol' }, content: [{ type: 'tool', id: 'tc2', name: 'bash', state: { status: 'running', input: { command: 'npm test' } } }] }),
+      m(4, { id: 'sm_f1', type: 'user', text: 'Reproduce the retry race in `tkt_sample4`.' }),
+    ],
+  };
+  return convos[agentId] || [];
 }

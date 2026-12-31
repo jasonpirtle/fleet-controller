@@ -1,5 +1,6 @@
 import { SOURCES, connectionText, h, load } from './controller-api.js';
 import * as A from './controller-actions.js';
+import { createAssistant } from './controller-assistant.js';
 import { ask } from './controller-dialog.js';
 import { COLUMNS, HEALTH, HUMAN, HUMAN_NAME, SIZE, STAGE_COLORS, active, ago, circleCurve, circleLayout, compact, fixHint, incidents, lines, moves, needs, parseInboxItem, stations, until } from './controller-map.js';
 
@@ -50,6 +51,7 @@ const liveActivity = {}, liveTrace = {}, liveSessionErrors = {}, liveSessionDeta
 const toolNames = new Map(), checkedMsgs = new Map(), checkedInboxes = new Map();
 let data = {}, errors = [], selected = null, view = null, seen = null, sseSource = null, sseHead = 0, drawTimer = null;
 let controllerMeta = { readOnly: false };
+let sampleConvos = () => [];
 let page = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'board';
 const filter = {
   show: SHOW_FILTERS.includes(savedShow) ? savedShow : 'active',
@@ -57,6 +59,27 @@ const filter = {
   topo: 'all',
   act: 'all',
 };
+
+const assistant = createAssistant({
+  getRoot: () => $('assistant-panel'),
+  getHeaderButton: () => $('open-assistant'),
+  getUnreadBadge: () => $('assistant-unread'),
+  getShell: () => document.querySelector('.shell'),
+  getStations: () => view?.all || [],
+  getPermissions: () => view?.d?.permissions || [],
+  isSample: () => SAMPLE,
+  isReadOnly: () => controllerMeta.readOnly,
+  sampleMessages: id => sampleConvos(id),
+  onToast: msg => say(msg),
+  onAfterMutate: () => { if (!SAMPLE) refresh(); else draw(); },
+  onPermissionResolved: id => {
+    if (Array.isArray(data.permissions)) data.permissions = data.permissions.filter(p => p.id !== id);
+    if (view?.d) view.d.permissions = data.permissions;
+    draw();
+  },
+  colorOf,
+  pictureOf: picture,
+});
 
 /** Replace an element's content only when it changed, keeping scroll and keyboard focus. */
 const drawn = new WeakMap();
@@ -525,7 +548,7 @@ function drawInspector(d, now) {
   const queuedHtml = qItems.length ? `<details class="insp-disclosure"><summary>Queued inbox (${qItems.length})</summary><div class="trace-list">${qItems.map(q => `<div class="ev-item"><div class="ev-top"><span>${h(q.from)}</span><span>${q.at ? h(ago(q.at, now)) : ''}</span></div><div class="ev-text">${h(q.text)}</div></div>`).join('')}</div></details>` : '';
   const pastHtml = s.recentFailures?.length ? `<details class="insp-disclosure"><summary>Recent failures (${s.recentFailures.length})</summary><div class="trace-list">${s.recentFailures.map(f => `<div class="trace-row"><span class="trace-age">${f.at ? h(ago(f.at, now)) : ''}</span><span class="pill crit">${h(f.source)}</span><span class="trace-txt" title="${h(f.raw)}">${h(f.ticket ? `${f.ticket}: ${f.text}` : f.text)}</span></div>`).join('')}</div></details>` : '';
 
-  put($('insp-feed'), `<div class="section-kicker"><span>Recent work</span><button type="button" class="link" id="do-read" data-do="read">Read its conversation</button></div>
+  put($('insp-feed'), `<div class="section-kicker"><span>Recent work</span><span class="insp-feed-links"><button type="button" class="link" id="do-chat" data-open-chat="${h(s.id)}">Open in Assistant</button><button type="button" class="link" id="do-read" data-do="read">Read its conversation</button></span></div>
     ${said ? `<div class="ev-item reply"><div class="ev-top"><span>${said.waiting ? `${h(HUMAN_NAME)} asked` : 'Latest reply'}</span><span>${clock(said.at)}</span></div><div class="ev-text" id="answer">${h(said.text)}</div></div>` : ''}
     ${traceHtml}${queuedHtml}${pastHtml}
     ${list.map(m => `<div class="ev-item"><div class="ev-top"><span>${m.from === s.id ? `→ ${partyInline(m.to)}` : `← ${partyInline(m.from)}`}</span><span>${h(ago(m.at, now))}</span></div><div class="ev-text">${h(m.text)}</div></div>`).join('') || (trace.length || pastHtml ? '' : '<p class="sub-note">No hand-offs yet.</p>')}`);
@@ -566,6 +589,7 @@ function draw() {
   $('test-banner').hidden = !SAMPLE;
   drawQuotaStrip(d);
   drawTriage(d, now); drawInspector(d, now);
+  assistant.syncStations(all, now);
   if (page === 'board') drawBoard(now); else if (page === 'topology') drawTopology(); else drawActivity(d, now);
   // Only a hand-off that arrived since the last look gets a pulse; the first look is history.
   if (seen) for (const m of list) if (!seen.has(m.id)) pulse(m);
@@ -829,8 +853,9 @@ let refreshSeq = 0, bootDone = false;
 async function refresh() {
   const seq = ++refreshSeq;
   if (SAMPLE) {
-    const { sample } = await import('./controller-sample.js');
+    const { sample, sampleConversation } = await import('./controller-sample.js');
     if (seq !== refreshSeq) return;
+    sampleConvos = sampleConversation;
     if (!data.agents) data = sample();
     $('connection').textContent = 'Sample data';
   } else {
@@ -1006,7 +1031,14 @@ async function handle(id) {
   if (!n) return;
   if (n.kind === 'Approval') {
     const a = await ask({ title: 'Allow this?', text: n.text, actions: [{ id: 'yes', label: 'Allow', tone: 'go' }, { id: 'no', label: 'Deny', tone: 'stop' }] });
-    if (a) await run(`${a.action === 'yes' ? 'Allow' : 'Deny'}: ${n.text}`, 'fleet', 'need', [A.permit(id, a.action === 'yes')]);
+    if (a) {
+      const r = await run(`${a.action === 'yes' ? 'Allow' : 'Deny'}: ${n.text}`, 'fleet', 'need', [A.permit(id, a.action === 'yes')]);
+      if (r?.ok) {
+        if (Array.isArray(data.permissions)) data.permissions = data.permissions.filter(p => p.id !== id);
+        if (view?.d) view.d.permissions = data.permissions;
+        draw();
+      }
+    }
   } else if (n.kind === 'Blocked') {
     const a = await ask({ title: 'Unblock this ticket', text: n.text, fields: [
       { id: 'note', label: 'Note for whoever continues', rows: 4 },
@@ -1135,6 +1167,7 @@ let found = [], at = 0;
 function search() {
   const q = $('palette-input').value.trim().toLowerCase(), s = agentNow(selected);
   found = [
+    { label: 'Open Assistant', hint: selected ? `chat with ${selected}` : '', run: () => (selected ? assistant.openAgent(selected, { fromAction: true, prefillError: true }) : assistant.openPanel()) },
     ...view.all.map(a => ({ label: a.seat ? `${a.name} — ${a.workspace} · ${a.ticket}` : a.name, hint: [a.job, condition(a)?.text].filter(Boolean).join(' · '), run: () => pick(a.id) })),
     ...(s ? ACTIONS.filter(a => !s.seat || SEAT_ACTIONS.has(a.id)).map(a => ({ label: `${a.label} ${s.name}`, hint: a.k, run: () => act(a.id) })) : []),
     { label: 'New ticket', hint: 'T', run: newTicket },
@@ -1160,10 +1193,12 @@ $('palette').addEventListener('keydown', e => {
 });
 
 document.addEventListener('click', e => {
+  if (e.target.closest?.('#assistant-panel')) return;
   const on = sel => e.target.closest(sel);
-  const doing = on('[data-do]'), need = on('[data-need]'), row = on('[data-row]'), chip = on('[data-filter]'), tab = on('[data-view]'), agent = on('[data-agent]');
+  const doing = on('[data-do]'), openChat = on('[data-open-chat]'), need = on('[data-need]'), row = on('[data-row]'), chip = on('[data-filter]'), tab = on('[data-view]'), agent = on('[data-agent]');
   closeWheel();
   if (e.target === $('palette')) return $('palette').close();
+  if (openChat) return assistant.openAgent(openChat.dataset.openChat, { fromAction: true, prefillError: true });
   if (doing) return act(doing.dataset.do);
   if (need) return handle(need.dataset.need);
   if (on('#open-inbox-history')) return openInboxHistory();
@@ -1178,6 +1213,7 @@ document.addEventListener('click', e => {
   }
   if (tab) return show(tab.dataset.view);
   if (on('#new-ticket')) return newTicket();
+  if (on('#open-assistant')) return assistant.togglePanel();
   if (on('#open-palette')) return openPalette();
   if (on('#test-mode')) return toggleTestMode();
   if (on('#simulate')) return pulse(view.links[Math.floor(Math.random() * view.links.length)]);
@@ -1185,6 +1221,13 @@ document.addEventListener('click', e => {
   pick(agent.dataset.agent);
   // On a narrow screen the controls sit below the board, so go to them.
   if (matchMedia('(max-width: 1060px)').matches) document.querySelector('.inspector').scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth' });
+});
+document.addEventListener('dblclick', e => {
+  if (e.target.closest?.('#assistant-panel')) return;
+  const agent = e.target.closest?.('.card[data-agent], .t-node[data-agent]');
+  if (!agent) return;
+  pick(agent.dataset.agent);
+  assistant.openAgent(agent.dataset.agent, { fromAction: true, prefillError: true });
 });
 document.addEventListener('change', e => {
   const project = e.target.closest('[data-project-filter]');
@@ -1203,9 +1246,22 @@ document.addEventListener('contextmenu', e => {
 });
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); return $('palette').open ? $('palette').close() : document.querySelector('dialog[open]') || openPalette(); }
-  if (e.key === 'Escape') closeWheel();
+  if (e.key === 'Escape') {
+    closeWheel();
+    if (!document.querySelector('dialog[open]') && e.target.closest?.('#assistant-panel') && !e.target.closest?.('textarea, input, select')) {
+      assistant.closePanel();
+      return;
+    }
+  }
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || document.querySelector('dialog[open]') || e.target.closest?.('input, textarea, select')) return;
+  if (e.key === 'Enter' && e.target.matches?.('.card[data-agent], .t-node[data-agent]') && e.target.dataset?.agent) {
+    e.preventDefault();
+    const id = e.target.dataset.agent;
+    if (id) { pick(id); assistant.openAgent(id, { fromAction: true, prefillError: true }); }
+    return;
+  }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[role="button"]')) { e.preventDefault(); return e.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
+  if (e.target.closest?.('#assistant-panel')) return;
   const k = e.key.toUpperCase();
   if (VIEWS[Number(k) - 1]) return show(VIEWS[Number(k) - 1]);
   if (k === 'T') return newTicket();
@@ -1219,7 +1275,7 @@ document.addEventListener('keydown', e => {
   const a = ACTIONS.find(x => x.k === k);
   if (a) { closeWheel(); act(a.id); }
 });
-addEventListener('resize', () => { if (view) draw(); });
+addEventListener('resize', () => { if (view) { draw(); assistant.render(); } });
 
 await refresh();
 if (!SAMPLE) setInterval(() => { if (!document.hidden) refresh(); }, 5000);

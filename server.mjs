@@ -14,7 +14,9 @@ const FILES = new Map([
   ['/controller.js', ['controller.js', JS]],
   ['/controller-api.js', ['controller-api.js', JS]],
   ['/controller-actions.js', ['controller-actions.js', JS]],
+  ['/controller-assistant.js', ['controller-assistant.js', JS]],
   ['/controller-dialog.js', ['controller-dialog.js', JS]],
+  ['/controller-md.js', ['controller-md.js', JS]],
   ['/controller-map.js', ['controller-map.js', JS]],
   ['/controller-sample.js', ['controller-sample.js', JS]],
   ['/controller.css', ['controller.css', CSS]],
@@ -51,7 +53,7 @@ const READS = [
   route('GET', '/api/launches/:n', '/launches/$1'),
   route('GET', '/api/agents/:n/profile', '/agents/$1/profile'),
   route('GET', '/api/agents/:n/inbox', '/agents/$1/inbox'),
-  route('GET', '/api/sessions/:n/messages', '/sessions/$1/messages?limit=20&order=desc'),
+  route('GET', '/api/sessions/:n/messages', '/sessions/$1/messages?limit=50&order=desc'),
 ];
 /** Every write the page can make, with the only fields it may send. Anything else is refused here. */
 export const WRITES = [

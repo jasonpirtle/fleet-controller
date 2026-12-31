@@ -141,6 +141,22 @@ export function until(at, now) {
 }
 export const compact = n => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n ?? 0));
 
+/** Build a plain-text, unsent draft from an agent's current error. */
+export function draftFromError(s) {
+  if (!s) return '';
+  if (s.issue) {
+    const summary = String(s.issue.text || '').trim();
+    const raw = String(s.issue.raw || '').trim();
+    if (raw && raw !== summary) return `${summary}\n\nDetails (${s.issue.source || 'agent'}):\n${raw}`;
+    return summary;
+  }
+  if (s.tokensKnown !== false && s.tokens !== null && s.tokens !== undefined && s.tokens >= (s.limit || 150_000)) {
+    const limit = s.limit || 150_000;
+    return `Context is full (${Math.round((s.tokens / limit) * 100)}% of ${compact(limit)} tokens). Should I summarize, continue in a fresh session, or focus on one next step?`;
+  }
+  return '';
+}
+
 /** A role counts only when fleet-api says so: a missing flag is not "enabled". */
 const isOn = r => r.enabled === true;
 
