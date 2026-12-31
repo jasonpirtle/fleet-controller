@@ -96,6 +96,20 @@ function renderMessage(msg, chat, agentId) {
   }
 }
 
+/** Inspector transcript: reuse the Assistant's message/tool rendering without exposing reasoning. */
+export function renderInspectorMessages(messages, agentId) {
+  const chat = { openDetails: new Set(), waitingMessageIds: new Set(), liveStream: null };
+  return (messages || []).map(msg => {
+    if (msg.type !== 'assistant') return renderMessage(msg, chat, agentId);
+    const content = (msg.content || []).filter(part => part.type !== 'reasoning');
+    if (content.length) return renderMessage({ ...msg, content }, chat, agentId);
+    if (msg.error) return renderMessage({ ...msg, content: [] }, chat, agentId);
+    return msg.time?.completed
+      ? `<div class="chat-msg assistant" data-msg-id="${h(msg.id)}"><div class="chat-atext">This turn has no visible messages.</div></div>`
+      : `<div class="chat-msg assistant" data-msg-id="${h(msg.id)}"><div class="chat-typing" aria-label="Working"><i></i><i></i><i></i></div></div>`;
+  }).join('');
+}
+
 function applyDataStyles(root) {
   for (const x of root.querySelectorAll('[data-width]')) x.style.width = `${x.dataset.width}%`;
   for (const x of root.querySelectorAll('[data-color]')) x.style.backgroundColor = x.dataset.color;

@@ -40,7 +40,9 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   ];
   const reads = [];
   const writes = [];
-  let failTeamRead = false, includeNewSessionMessage = false;
+  let failTeamRead = false, includeNewSessionMessage = false, failWireSession = false, failAgentMessage = false;
+  let wireSession = 'claude-cli:wire';
+  let wireRows = [{ id: 'wire-session-text', type: 'assistant', text: 'Claude lane session.' }];
   let tickets = [
     { id: 'tkt_seat_app', workspace: 'app', request: 'Fix <img src=x onerror=alert(1)>\nSecond request line\nThird request line\nFourth request line\nFifth request line', state: 'open', stage: 'build', hops: [{ stage: 'build', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_app', state: 'running', started: new Date().toISOString() }] },
     { id: 'tkt_seat_docs', workspace: 'documentation-reference-architecture', request: 'Document the API', state: 'open', stage: 'test', hops: [{ stage: 'test', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_docs', state: 'running', started: new Date().toISOString() }] },
@@ -63,6 +65,10 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
     const path = req.url.split('?')[0];
     if (req.method !== 'GET') {
       writes.push([req.method, path, text ? JSON.parse(text) : null]);
+      if (failAgentMessage && path === '/agents/anvil/inbox') {
+        res.writeHead(503, { 'content-type': 'application/json' });
+        return res.end('{"error":"simulated send failure"}');
+      }
       const del = /^\/sessions\/ses_dynamic_99\/inbox\/([^/]+)$/.exec(path);
       if (req.method === 'DELETE' && del) inbox = inbox.filter(x => x.id !== decodeURIComponent(del[1]));
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -86,7 +92,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
       '/agents/context': {
         data: [
           { agent: 'anvil', session_id: 'ses_anvil_1', tokens: 12_000, limit: 150_000, idle: false, last_at: new Date().toISOString() },
-          { agent: 'wire', session_id: 'claude-cli:wire', tokens: 8_000, limit: 150_000, idle: true, last_at: new Date().toISOString() },
+          { agent: 'wire', session_id: wireSession, tokens: 8_000, limit: 150_000, idle: true, last_at: new Date().toISOString() },
           { agent: 'fe-agent', session_id: 'ses_named_fe', tokens: 8_000, limit: 150_000, idle: false, last_at: new Date().toISOString() },
         ],
       },
@@ -161,10 +167,14 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
         ...(includeNewSessionMessage ? [{ id: 'item_session_new', type: 'assistant', text: 'A newer live reply.' }] : []),
         { id: 'item_session_hit', type: 'user', text: 'Full text read from the session by item_id.' },
       ] },
-      '/sessions/claude-cli%3Awire/messages': { data: [{ id: 'wire-session-text', type: 'assistant', text: 'Claude lane session.' }] },
       '/launches/lch_demo': { data: { id: 'lch_demo', text: 'Full request read from the launch record.' } },
       '/agents/human-supervisor/inbox': { session_id: 'ses_dynamic_99', data: inbox },
     };
+    if (path === `/sessions/${encodeURIComponent(wireSession)}/messages`) routes[path] = { data: wireRows };
+    if (path === '/sessions/ses_wire_fail/messages' && failWireSession) {
+      res.writeHead(500, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'unknown gemini session agy:62377877-raw-driver-detail' }));
+    }
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify(routes[path] || { data: [] }));
   });
@@ -539,10 +549,39 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.match(get('insp-feed').innerHTML, /Full text read from the session by item_id/);
   assert.equal(writes.length, writesBeforeSessionTab, 'opening sessions does not send an agent message');
   includeNewSessionMessage = true;
-  const firstLog = { scrollTop: 25, scrollHeight: 600, clientHeight: 100 };
-  const refreshedLog = { scrollTop: 0, scrollHeight: 700, clientHeight: 100 };
-  let logQuery = 0;
-  get('insp-feed').querySelector = selector => selector === '.insp-session-log' ? (logQuery++ % 2 ? refreshedLog : firstLog) : null;
+  const sessionLogs = new Map();
+  const sessionLog = id => {
+    if (!sessionLogs.has(id)) sessionLogs.set(id, { dataset: { sessionId: id }, scrollTop: 0, scrollHeight: 700, clientHeight: 100 });
+    return sessionLogs.get(id);
+  };
+  const inspectorInput = {
+    value: 'half written message', selectionStart: 7, selectionEnd: 7,
+    dataset: { inspectorMessageInput: 'anvil' },
+    focus() { fakes.document.activeElement = this; },
+    setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
+    closest(sel) { return sel === '[data-inspector-message-input]' ? this : null; },
+  };
+  const wireInput = {
+    value: '', selectionStart: 0, selectionEnd: 0,
+    dataset: { inspectorMessageInput: 'wire' },
+    focus() { fakes.document.activeElement = this; },
+    setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
+    closest(sel) { return sel === '[data-inspector-message-input]' ? this : null; },
+  };
+  const inputs = { anvil: inspectorInput, wire: wireInput };
+  let selectedForInspector = 'anvil', sessionVisible = true;
+  get('insp-feed').querySelector = selector => {
+    if (selector === '.insp-session-log') {
+      const id = /data-session-id="([^"]+)"/.exec(get('insp-feed').innerHTML)?.[1];
+      return id ? sessionLog(id) : null;
+    }
+    return selector === '[data-inspector-message-input]' && sessionVisible ? inputs[selectedForInspector] : null;
+  };
+  const anvilLog = sessionLog('ses_anvil_1');
+  anvilLog.scrollTop = 25;
+  fakes.document.activeElement = inspectorInput;
+  on.input({ target: inspectorInput });
+  assert.equal(inspectorInput.value, 'half written message');
   const priorSessionReads = reads.filter(path => path === '/sessions/ses_anvil_1/messages').length;
   const realNow = Date.now;
   Date.now = () => realNow() + 6000;
@@ -551,19 +590,138 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   Date.now = realNow;
   await waitFor(() => get('insp-feed').innerHTML.includes('A newer live reply.'));
   assert.ok(get('insp-feed').innerHTML.indexOf('Full text read from the session by item_id.') < get('insp-feed').innerHTML.indexOf('A newer live reply.'), 'newest conversation item is last');
-  assert.equal(refreshedLog.scrollTop, 25, 'a live reply update preserves the reader position when they are scrolled up');
-  const msgForm = { dataset: { inspectorMessage: 'anvil' }, elements: { message: { value: 'Inspector message' } } };
-  on.submit({ target: { closest: sel => sel === '[data-inspector-message]' ? msgForm : null }, preventDefault() {} });
-  await waitFor(() => writes.some(([, path, body]) => path === '/agents/anvil/inbox' && body?.text === 'Inspector message'));
-  assert.ok(writes.some(([, path, body]) => path === '/agents/anvil/inbox' && body?.from === 'human-supervisor' && body?.track === true));
+  assert.equal(anvilLog.scrollTop, 25, 'a live reply update preserves the reader position when they are scrolled up');
+  assert.equal(inspectorInput.value, 'half written message', 'new session messages preserve the draft');
+  assert.equal(inspectorInput.selectionStart, 7, 'new session messages preserve the cursor');
+  assert.equal(fakes.document.activeElement, inspectorInput, 'new session messages preserve focus');
+  on.focusin({ target: inspectorInput });
+  const overviewButton = {
+    dataset: { inspectorTab: 'overview' },
+    closest(sel) { return sel === '[data-inspector-tab]' ? this : null; },
+  };
+  const sessionButton = {
+    dataset: { inspectorTab: 'session' },
+    closest(sel) { return sel === '[data-inspector-tab]' ? this : null; },
+  };
+  const showOverview = () => {
+    sessionVisible = false;
+    fakes.document.activeElement = overviewButton;
+    on.click({ target: overviewButton });
+  };
+  const showSession = () => {
+    sessionVisible = true;
+    fakes.document.activeElement = sessionButton;
+    on.click({ target: sessionButton });
+  };
+  on.pointerdown({ target: overviewButton });
+  on.focusout({ target: inspectorInput, relatedTarget: overviewButton });
+  showOverview();
+  assert.doesNotMatch(get('insp-feed').innerHTML, /half written message/, 'overview does not expose the Session draft');
+  showSession();
+  assert.match(get('insp-feed').innerHTML, /half written message/, 'switching back restores the Session draft');
+  assert.equal(inspectorInput.selectionStart, 7, 'tab changes restore the cursor');
+  assert.equal(fakes.document.activeElement, inspectorInput, 'tab changes restore focus');
+  on.pointerdown({ target: overviewButton });
+  on.focusout({ target: inspectorInput });
+  showOverview();
+  showSession();
+  assert.equal(fakes.document.activeElement, inspectorInput, 'pointerdown fallback restores focus when focusout has no relatedTarget');
+  const searchBox = { closest: () => null };
+  on.pointerdown({ target: searchBox });
+  on.focusout({ target: inspectorInput, relatedTarget: searchBox });
+  fakes.document.activeElement = searchBox;
+  const beforeUnfocusedRefresh = reads.length;
+  intervalFns[0]();
+  await waitFor(() => reads.length > beforeUnfocusedRefresh);
+  assert.equal(fakes.document.activeElement, searchBox, 'refresh does not steal focus from another element');
+  assert.match(get('insp-feed').innerHTML, /half written message/, 'blur to another element keeps the draft');
+  selectedForInspector = 'wire';
   on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'wire' } } : null } });
   await waitFor(() => get('insp-feed').innerHTML.includes('Claude lane session.'));
+  assert.doesNotMatch(get('insp-feed').innerHTML, /half written message/, 'one agent never sees another agent’s draft');
+  selectedForInspector = 'anvil';
+  on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'anvil' } } : null } });
+  assert.match(get('insp-feed').innerHTML, /half written message/, 'returning to an agent restores only its own draft');
+  inspectorInput.value = 'Inspector message';
+  inspectorInput.selectionStart = inspectorInput.selectionEnd = inspectorInput.value.length;
+  on.input({ target: inspectorInput });
+  const msgForm = { dataset: { inspectorMessage: 'anvil' }, elements: { message: inspectorInput } };
+  on.submit({ target: { closest: sel => sel === '[data-inspector-message]' ? msgForm : null }, preventDefault() {} });
+  await waitFor(() => writes.some(([, path, body]) => path === '/agents/anvil/inbox' && body?.text === 'Inspector message'));
+  await waitFor(() => /data-inspector-message-input="anvil"><\/textarea>/.test(get('insp-feed').innerHTML));
+  assert.ok(writes.some(([, path, body]) => path === '/agents/anvil/inbox' && body?.from === 'human-supervisor' && body?.track === true));
+  assert.doesNotMatch(get('insp-feed').innerHTML, /Inspector message/, '(a) a successful send clears the visible and stored draft');
+  inspectorInput.value = '';
+  selectedForInspector = 'wire';
+  on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'wire' } } : null } });
+  await waitFor(() => get('insp-feed').innerHTML.includes('Claude lane session.'));
+  assert.equal(sessionLog('claude-cli:wire').scrollTop, sessionLog('claude-cli:wire').scrollHeight, '(f) changing agent opens its log at the bottom');
+  showOverview();
+  showSession();
+  assert.equal(sessionLog('claude-cli:wire').scrollTop, sessionLog('claude-cli:wire').scrollHeight, '(e) opening Session opens its log at the bottom');
+  wireRows = [
+    { id: 'wire-newest', type: 'assistant', text: 'Wire replied while at bottom.' },
+    { id: 'wire-session-text', type: 'assistant', text: 'Claude lane session.' },
+  ];
+  const wireReadsBeforeReply = reads.filter(path => path === '/sessions/claude-cli%3Awire/messages').length;
+  Date.now = () => realNow() + 6000;
+  intervalFns[0]();
+  await waitFor(() => reads.filter(path => path === '/sessions/claude-cli%3Awire/messages').length > wireReadsBeforeReply);
+  Date.now = realNow;
+  await waitFor(() => get('insp-feed').innerHTML.includes('Wire replied while at bottom.'));
+  assert.equal(sessionLog('claude-cli:wire').scrollTop, sessionLog('claude-cli:wire').scrollHeight, '(g) new messages are followed while the reader is at bottom');
   assert.match(get('insp-feed').innerHTML, /Helm shows OpenCode sessions only/);
   assert.doesNotMatch(get('insp-feed').innerHTML, /href="http:\/\/127\.0\.0\.1:8840/);
   assert.match(get('insp-feed').innerHTML, /Open in Assistant/);
+  const loadWireRows = async (session, rows, check) => {
+    wireSession = session;
+    wireRows = rows;
+    const before = reads.length;
+    intervalFns[0]();
+    await waitFor(() => reads.length > before);
+    await waitFor(check);
+  };
+  await loadWireRows('ses_tool_only', [{
+    id: 'tool-only-turn', type: 'assistant',
+    content: [{ type: 'tool', id: 'tool-only-call', name: 'shell', state: { status: 'completed', input: { command: 'npm test' } } }],
+    time: { created: 1, completed: 2 },
+  }], () => get('insp-feed').innerHTML.includes('tool-only-call'));
+  assert.match(get('insp-feed').innerHTML, /<b>shell<\/b>[\s\S]*npm test/, '(b) a tool-only session displays its tool call');
+  assert.doesNotMatch(get('insp-feed').innerHTML, /No messages in this session yet/, '(b) tool rows are not mistaken for an empty session');
+  await loadWireRows('ses_reasoning_only', [{
+    id: 'reasoning-only-turn', type: 'assistant',
+    content: [{ type: 'reasoning', text: 'SECRET_SESSION_REASONING' }],
+    time: { created: 3, completed: 4 },
+  }], () => get('insp-feed').innerHTML.includes('This turn has no visible messages.'));
+  assert.doesNotMatch(get('insp-feed').innerHTML, /No messages in this session yet|SECRET_SESSION_REASONING/, '(c) reasoning-only rows get a plain empty-visible-content message, not No messages or reasoning text');
+  await loadWireRows('ses_empty_rows', [], () => get('insp-feed').innerHTML.includes('No messages in this session yet.'));
+  assert.match(get('insp-feed').innerHTML, /No messages in this session yet/, '(d) an actually empty session says No messages');
   on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'po-agent' } } : null } });
   await waitFor(() => get('insp-feed').innerHTML.includes('No session is available'));
   assert.match(get('insp-feed').innerHTML, /data-inspector-message="po-agent"/);
+  wireSession = 'ses_wire_fail';
+  failWireSession = true;
+  const beforeWireRefresh = reads.length;
+  intervalFns[0]();
+  await waitFor(() => reads.length > beforeWireRefresh);
+  on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'wire' } } : null } });
+  await waitFor(() => get('insp-feed').innerHTML.includes('This session is unavailable.'));
+  assert.match(get('insp-feed').innerHTML, /<summary>Details<\/summary>/);
+  assert.match(get('insp-feed').innerHTML, /unknown gemini session agy:62377877-raw-driver-detail/);
+  failAgentMessage = true;
+  selectedForInspector = 'anvil';
+  on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'anvil' } } : null } });
+  assert.doesNotMatch(get('insp-feed').innerHTML, /Inspector message/, '(a) a successful send leaves no stored draft when returning to the agent');
+  const failedDraft = {
+    value: 'keep this after failure', selectionStart: 8, selectionEnd: 8,
+    dataset: { inspectorMessageInput: 'anvil' },
+  };
+  inputs.anvil = failedDraft;
+  on.input({ target: failedDraft });
+  const failedForm = { dataset: { inspectorMessage: 'anvil' }, elements: { message: failedDraft } };
+  on.submit({ target: { closest: sel => sel === '[data-inspector-message]' ? failedForm : null }, preventDefault() {} });
+  await waitFor(() => get('insp-feed').innerHTML.includes('simulated send failure'));
+  assert.match(get('insp-feed').innerHTML, /keep this after failure/);
 
   tickets = tickets.map(t => t.id === 'tkt_seat_app' ? { ...t, state: 'done' }
     : t.id === 'tkt_seat_docs' ? { ...t, hops: [...t.hops, { stage: 'test', agent: 'pt', session_id: 'ses_docs_pt', state: 'running', started: new Date().toISOString() }] }

@@ -1,6 +1,6 @@
 import { SOURCES, connectionText, h, load } from './controller-api.js';
 import * as A from './controller-actions.js';
-import { createAssistant } from './controller-assistant.js';
+import { createAssistant, renderInspectorMessages } from './controller-assistant.js';
 import { ask } from './controller-dialog.js';
 import { COLUMNS, COMM_COLORS, HEALTH, HUMAN, HUMAN_NAME, SIZE, STAGE_COLORS, active, ago, circleCurve, circleLayout, compact, fixHint, incidents, lines, moves, needs, parseInboxItem, stations, until } from './controller-map.js';
 
@@ -12,6 +12,9 @@ const VIEWS = ['board', 'topology', 'activity'];
 const HELM_BASE = 'http://127.0.0.1:8840/#s=';
 let inspectorTab = localStorage.getItem('fleet-controller-inspector-tab') === 'session' ? 'session' : 'overview';
 const inspectorSessions = new Map();
+const inspectorDrafts = new Map(), inspectorSendErrors = new Map(), inspectorSending = new Set();
+const inspectorClearDrafts = new Set();
+let restoreInspectorDraftFocus = false;
 const initials = name => (name.split(/[-_. ]+/).filter(Boolean).map(w => w[0]).join('').slice(0, 2) || '?').toUpperCase().padEnd(2, name[1]?.toUpperCase() || '');
 const COLORS = { pm: '#7c3aed', be: '#0369a1', pe: '#0369a1', sr: '#4338ca', fe: '#b45309', devops: '#0e7490', pt: '#15803d', qa: '#15803d', po: '#be185d' };
 const colorOf = role => COLORS[role] || '#475569';
@@ -644,12 +647,52 @@ function drawInspector(d, now) {
 }
 
 function putInspectorFeed(html) {
-  const oldLog = $('insp-feed').querySelector('.insp-session-log');
+  const feed = $('insp-feed');
+  const oldLog = feed.querySelector('.insp-session-log');
+  const oldInput = feed.querySelector('[data-inspector-message-input]');
+  let restoreFocus = restoreInspectorDraftFocus;
+  if (oldInput) {
+    const id = oldInput.dataset.inspectorMessageInput;
+    if (inspectorClearDrafts.delete(id)) restoreFocus = false;
+    else {
+      const draft = inspectorDrafts.get(id) || {};
+      restoreFocus = restoreFocus && draft.restoreFocus;
+      inspectorDrafts.set(id, {
+        ...draft, text: oldInput.value, start: oldInput.selectionStart, end: oldInput.selectionEnd,
+        focused: document.activeElement === oldInput,
+      });
+    }
+  }
   const top = oldLog?.scrollTop || 0;
   const following = oldLog ? oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight < 80 : true;
-  put($('insp-feed'), html);
-  const log = $('insp-feed').querySelector('.insp-session-log');
-  if (log && oldLog) log.scrollTop = following ? log.scrollHeight : top;
+  put(feed, html);
+  const log = feed.querySelector('.insp-session-log');
+  if (log) {
+    const sameSession = oldLog && oldLog.dataset?.sessionId === log.dataset?.sessionId;
+    log.scrollTop = sameSession ? (following ? log.scrollHeight : top) : log.scrollHeight;
+  }
+  const input = feed.querySelector('[data-inspector-message-input]');
+  const draft = input && inspectorDrafts.get(input.dataset.inspectorMessageInput);
+  if (input && draft) {
+    input.value = draft.text || '';
+    if (draft.focused || restoreFocus) {
+      if (restoreFocus) {
+        draft.restoreFocus = false;
+        restoreInspectorDraftFocus = false;
+      }
+      input.focus({ preventScroll: true });
+      input.setSelectionRange?.(draft.start ?? input.value.length, draft.end ?? input.value.length);
+    }
+  } else if (input && inspectorClearDrafts.delete(input.dataset.inspectorMessageInput)) {
+    input.value = '';
+  }
+}
+
+function inspectorMessageForm(s) {
+  const draft = inspectorDrafts.get(s.id);
+  const error = inspectorSendErrors.get(s.id);
+  const sending = inspectorSending.has(s.id);
+  return `<form class="insp-message-form" data-inspector-message="${h(s.id)}"><label for="inspector-message">Message ${h(s.name)}</label><textarea id="inspector-message" name="message" rows="2" required data-inspector-message-input="${h(s.id)}"${sending ? ' disabled' : ''}>${h(draft?.text || '')}</textarea><button type="submit" class="act-btn"${sending ? ' disabled' : ''}>${sending ? 'Sending…' : 'Send'}</button>${error ? `<p class="insp-send-error" role="status">${h(error)}</p>` : ''}</form>`;
 }
 
 function renderInspectorSession(s) {
@@ -657,28 +700,28 @@ function renderInspectorSession(s) {
   const openCode = Boolean(session && !String(session).includes(':') && /^[A-Za-z0-9_-]+$/.test(session));
   const inbox = !s.seat;
   let body = '';
-  if (!session) body = `<p class="sub-note">No session is available for this agent.</p>${inbox ? `<button type="button" class="link" data-open-chat="${h(s.id)}">Open in Assistant</button><form class="insp-message-form" data-inspector-message="${h(s.id)}"><label for="inspector-message">Message ${h(s.name)}</label><textarea id="inspector-message" name="message" rows="2" required></textarea><button type="submit" class="act-btn">Send</button></form>` : '<p class="sub-note">This ticket session is read-only; a message to the agent goes to its other inbox.</p>'}`;
+  if (!session) body = `<p class="sub-note">No session is available for this agent.</p>${inbox ? `<button type="button" class="link" data-open-chat="${h(s.id)}">Open in Assistant</button>${inspectorMessageForm(s)}` : '<p class="sub-note">This ticket session is read-only; a message to the agent goes to its other inbox.</p>'}`;
   else {
     let cache = inspectorSessions.get(session);
-    if (!cache) { cache = { loading: true, items: [], error: '', nextRead: 0 }; inspectorSessions.set(session, cache); }
-    if (!SAMPLE && Date.now() >= cache.nextRead && !cache.loading) cache.loading = true;
-    if (cache.loading && !SAMPLE) {
+    if (!cache) { cache = { loading: false, items: [], error: '', nextRead: 0 }; inspectorSessions.set(session, cache); }
+    if (A.mayReadSession(cache, Date.now(), inspectorTab === 'session', SAMPLE)) {
+      cache.loading = true;
       cache.nextRead = Date.now() + 5000;
       load(`/api/sessions/${encodeURIComponent(session)}/messages`).then(r => {
         const current = inspectorSessions.get(session);
         if (!current) return;
         current.loading = false;
         current.error = r.error || '';
-        if (r.data) current.items = A.transcript(r.data);
+        if (r.data) current.items = A.richMessages(r.data);
         draw();
       });
     }
     if (SAMPLE && !cache.items.length) cache.loading = false;
     const transcript = cache.items.length
-      ? cache.items.map(item => `<article class="insp-session-message ${h(item.who)}"><strong>${item.who === 'user' ? h(HUMAN_NAME) : h(s.name)}</strong><p>${h(item.text)}</p></article>`).join('')
-      : cache.loading ? '<p class="sub-note">Loading…</p>' : cache.error ? `<p class="sub-note">${h(cache.error)}</p>` : '<p class="sub-note">No messages in this session yet.</p>';
+      ? renderInspectorMessages(cache.items, s.id)
+      : cache.loading ? '<p class="sub-note">Loading…</p>' : cache.error ? `<div class="insp-session-unavailable"><p role="status">This session is unavailable.</p><details><summary>Details</summary><pre>${h(cache.error)}</pre></details></div>` : '<p class="sub-note">No messages in this session yet.</p>';
     const helm = openCode ? `<a class="link" href="${HELM_BASE}${encodeURIComponent(session)}" target="_blank" rel="noopener noreferrer">Open in Helm</a>` : `<span class="sub-note">Helm shows OpenCode sessions only.</span>${inbox ? `<button type="button" class="link" data-open-chat="${h(s.id)}">Open in Assistant</button>` : ''}`;
-    body = `<div class="insp-session-tools">${helm}</div><div class="insp-session-log" role="log" aria-live="polite">${transcript}</div>${inbox ? `<form class="insp-message-form" data-inspector-message="${h(s.id)}"><label for="inspector-message">Message ${h(s.name)}</label><textarea id="inspector-message" name="message" rows="2" required></textarea><button type="submit" class="act-btn">Send</button></form>` : '<p class="sub-note">This ticket session is read-only; a message to the agent goes to its other inbox.</p>'}`;
+    body = `<div class="insp-session-tools">${helm}</div><div class="insp-session-log" data-session-id="${h(session)}" role="log" aria-live="polite">${transcript}</div>${inbox ? inspectorMessageForm(s) : '<p class="sub-note">This ticket session is read-only; a message to the agent goes to its other inbox.</p>'}`;
   }
   return `<div class="section-kicker"><span>Session</span></div>${body}`;
 }
@@ -1348,9 +1391,14 @@ document.addEventListener('click', e => {
   const on = sel => e.target.closest(sel);
   const inspectorTabButton = on('[data-inspector-tab]');
   if (inspectorTabButton) {
-    inspectorTab = inspectorTabButton.dataset.inspectorTab === 'session' ? 'session' : 'overview';
+    const openingSession = inspectorTabButton.dataset.inspectorTab === 'session';
+    const draft = inspectorDrafts.get(selected);
+    restoreInspectorDraftFocus = Boolean(openingSession && draft?.restoreFocus);
+    inspectorTab = openingSession ? 'session' : 'overview';
     localStorage.setItem('fleet-controller-inspector-tab', inspectorTab);
-    return draw();
+    draw();
+    restoreInspectorDraftFocus = false;
+    return;
   }
   const stopSessionButton = on('[data-stop-session]');
   if (stopSessionButton) {
@@ -1405,10 +1453,71 @@ document.addEventListener('submit', async e => {
   const input = form.elements.message;
   const text = input.value.trim();
   if (!text || agentNow(id)?.seat) return;
-  input.disabled = true;
+  if (inspectorSending.has(id)) return;
+  inspectorSending.add(id);
+  inspectorSendErrors.delete(id);
+  inspectorDrafts.set(id, { text: input.value, start: input.selectionStart, end: input.selectionEnd, focused: document.activeElement === input });
+  draw();
   const result = await assistant.sendToAgent(id, text);
-  if (result.ok) input.value = '';
-  input.disabled = false;
+  inspectorSending.delete(id);
+  if (result?.ok) {
+    inspectorDrafts.delete(id);
+    inspectorSendErrors.delete(id);
+    inspectorClearDrafts.add(id);
+  } else inspectorSendErrors.set(id, result?.error || 'Message could not be sent.');
+  draw();
+});
+document.addEventListener('input', e => {
+  const input = e.target.closest?.('[data-inspector-message-input]');
+  if (!input) return;
+  const previous = inspectorDrafts.get(input.dataset.inspectorMessageInput) || {};
+  inspectorDrafts.set(input.dataset.inspectorMessageInput, {
+    ...previous, text: input.value, start: input.selectionStart, end: input.selectionEnd,
+  });
+});
+document.addEventListener('focusin', e => {
+  const input = e.target.closest?.('[data-inspector-message-input]');
+  const tab = e.target.closest?.('[data-inspector-tab]');
+  if (!input) {
+    if (!tab) {
+      const draft = inspectorDrafts.get(selected);
+      if (draft?.restoreFocus) inspectorDrafts.set(selected, { ...draft, restoreFocus: false });
+    }
+    return;
+  }
+  const previous = inspectorDrafts.get(input.dataset.inspectorMessageInput) || {};
+  inspectorDrafts.set(input.dataset.inspectorMessageInput, {
+    ...previous, text: input.value, start: input.selectionStart, end: input.selectionEnd, focused: true,
+  });
+});
+document.addEventListener('focusout', e => {
+  const input = e.target.closest?.('[data-inspector-message-input]');
+  if (!input) return;
+  const previous = inspectorDrafts.get(input.dataset.inspectorMessageInput) || {};
+  const tabTarget = e.relatedTarget?.closest?.('[data-inspector-tab]');
+  inspectorDrafts.set(input.dataset.inspectorMessageInput, {
+    ...previous, text: input.value, start: input.selectionStart, end: input.selectionEnd, focused: false,
+    restoreFocus: Boolean(tabTarget || previous.restoreFocus),
+  });
+});
+document.addEventListener('pointerdown', e => {
+  const input = e.target.closest?.('[data-inspector-message-input]');
+  const tab = e.target.closest?.('[data-inspector-tab]');
+  if (tab) {
+    const activeInput = document.activeElement?.closest?.('[data-inspector-message-input]');
+    if (activeInput) {
+      const id = activeInput.dataset.inspectorMessageInput;
+      const previous = inspectorDrafts.get(id) || {};
+      inspectorDrafts.set(id, {
+        ...previous, text: activeInput.value, start: activeInput.selectionStart, end: activeInput.selectionEnd,
+        focused: false, restoreFocus: true,
+      });
+    }
+    return;
+  }
+  if (input) return;
+  const draft = inspectorDrafts.get(selected);
+  if (draft?.restoreFocus) inspectorDrafts.set(selected, { ...draft, restoreFocus: false });
 });
 document.addEventListener('dblclick', e => {
   if (e.target.closest?.('#assistant-panel')) return;

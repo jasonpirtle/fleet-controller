@@ -6,10 +6,23 @@ import { createController } from '../server.mjs';
 import { load } from '../public/controller-api.js';
 import * as A from '../public/controller-actions.js';
 import { md } from '../public/controller-md.js';
-import { createAssistant } from '../public/controller-assistant.js';
+import { createAssistant, renderInspectorMessages } from '../public/controller-assistant.js';
 
 const listen = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().port)));
 const flush = () => new Promise(r => setTimeout(r, 0));
+
+test('Inspector session reuses concise tool rows and never renders reasoning text', () => {
+  const html = renderInspectorMessages([
+    { id: 'tool-turn', type: 'assistant', content: [
+      { type: 'reasoning', text: 'SECRET_REASONING' },
+      { type: 'tool', id: 'tool-1', name: 'shell', state: { status: 'completed', input: { command: 'npm test' }, content: [{ text: 'lots of output' }] } },
+    ], time: { created: 1, completed: 2 } },
+  ], 'anvil');
+  assert.match(html, /<b>shell<\/b>/);
+  assert.match(html, /npm test/);
+  assert.match(html, /<details class="chat-tool/);
+  assert.doesNotMatch(html, /SECRET_REASONING/);
+});
 
 function createFakeFleetApi() {
   let launchCount = 0;

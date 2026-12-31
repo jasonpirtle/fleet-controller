@@ -5,6 +5,34 @@ import { createController } from '../server.mjs';
 import * as A from '../public/controller-actions.js';
 
 const listen = server => new Promise(r => server.listen(0, '127.0.0.1', () => r(server.address().port)));
+
+// These isolate the inspector gate: enrichLiveDetails also calls the same messages route in the background.
+test('(h) Session redraws cannot start a second read while one answer is pending', () => {
+  const cache = { loading: false, nextRead: 0 };
+  let started = 0;
+  const render = now => {
+    if (!A.mayReadSession(cache, now, true, false)) return;
+    started += 1;
+    cache.loading = true;
+    cache.nextRead = now + 5000;
+  };
+  render(1000);
+  render(1001);
+  render(1002);
+  render(1003);
+  assert.equal(started, 1);
+});
+
+test('(i) Session reads stay throttled for five seconds after an answer', () => {
+  const cache = { loading: false, nextRead: 6000 };
+  assert.equal(A.mayReadSession(cache, 5999, true, false), false);
+  assert.equal(A.mayReadSession(cache, 6000, true, false), true);
+});
+
+test('(j) a closed Session tab cannot start a read', () => {
+  assert.equal(A.mayReadSession({ loading: false, nextRead: 0 }, 6000, false, false), false);
+});
+
 async function start(t, status = 200, opts = {}) {
   const seen = [];
   const fleet = http.createServer(async (req, res) => {
