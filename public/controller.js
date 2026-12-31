@@ -67,6 +67,7 @@ const assistant = createAssistant({
   getShell: () => document.querySelector('.shell'),
   getStations: () => view?.all || [],
   getPermissions: () => view?.d?.permissions || [],
+  contextReadFailed: () => errors.includes('context'),
   isSample: () => SAMPLE,
   isReadOnly: () => controllerMeta.readOnly,
   sampleMessages: id => sampleConvos(id),

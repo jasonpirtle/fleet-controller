@@ -110,6 +110,7 @@ export function createAssistant({
   getStations,
   getRoster = () => (getStations() || []).filter(s => !s.seat),
   getPermissions = () => [],
+  contextReadFailed = () => false,
   onPermissionResolved = () => {},
   isSample = () => false,
   isReadOnly = () => false,
@@ -987,6 +988,7 @@ export function createAssistant({
     const barColor = full ? '#ef4444' : warn ? '#f59e0b' : '#6366f1';
     const lastAtText = s?.activityAt || s?.lastAt ? ago(s.activityAt || s.lastAt, now) : 'no activity yet';
     const sidText = chat.sessionId || s?.session || '';
+    const sessionReadFailed = Boolean(contextReadFailed(agentId));
     const seatReadOnly = Boolean(s?.seat);
     const permissionCards = permissionsFor(agentId, chat, s).map(p => `<div class="chat-permission" role="group" aria-label="Permission request">
       <span class="chat-permission-title">${h(p.title || 'An agent is asking to use a tool.')}</span>
@@ -1020,6 +1022,7 @@ export function createAssistant({
       banners.push(`<div class="chat-banner info" role="status">${h(qNote)}</div>`);
     }
     if (seatReadOnly) banners.push('<div class="chat-banner info" role="status">Ticket-seat conversation · read-only</div>');
+    if (sessionReadFailed) banners.push('<div class="chat-banner crit" role="status">The session could not be read.</div>');
 
     let threadHtml = '';
     for (const prev of chat.previousSessions) {
@@ -1034,9 +1037,9 @@ export function createAssistant({
     if (chat.loading && !chat.messages.length) {
       threadHtml += '<div class="chat-empty-note">Loading conversation…</div>';
     } else if (chat.loadError && !chat.messages.length) {
-      threadHtml += `<div class="chat-empty-note bad">Could not load conversation: ${h(chat.loadError)} <button type="button" class="chat-mini-btn" data-retry-load="${h(agentId)}">Retry</button></div>`;
+      threadHtml += `<div class="chat-empty-note bad">The session could not be read: ${h(chat.loadError)} <button type="button" class="chat-mini-btn" data-retry-load="${h(agentId)}">Retry</button></div>`;
     } else if (!chat.messages.length && !chat.pendingSends.length && !chat.liveStream) {
-      threadHtml += `<div class="chat-empty-note">${sidText ? 'No messages in this session yet.' : 'Warm session starts when you send the first message.'}</div>`;
+      threadHtml += `<div class="chat-empty-note">${sessionReadFailed ? 'The session could not be read.' : sidText ? 'No messages in this session yet.' : 'No session yet.'}</div>`;
     } else {
       threadHtml += chat.messages.map(m => renderMessage(m, chat, agentId)).join('');
     }
