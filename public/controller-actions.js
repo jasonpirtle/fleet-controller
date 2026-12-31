@@ -77,3 +77,43 @@ export function transcript(list) {
     return { who: rawWho, text, ...(m.time?.created ? { at: m.time.created } : {}) };
   }).filter(Boolean).reverse();
 }
+
+/** One-line tool input summary for chat transcripts. */
+export function toolSummary(name, input) {
+  if (!input || typeof input !== 'object') return '';
+  const clip = (s, max = 140) => (String(s).length > max ? `${String(s).slice(0, max - 1)}…` : String(s));
+  if (name === 'shell' && input.command) return clip(input.command);
+  for (const k of ['command', 'pattern', 'query', 'url', 'filePath', 'path', 'description', 'prompt']) {
+    if (typeof input[k] === 'string' && input[k]) return clip(input[k]);
+  }
+  const first = Object.values(input).find(v => typeof v === 'string' && v);
+  return first ? clip(first) : clip(JSON.stringify(input));
+}
+
+/** Normalize newest-first session data into chronological rich conversation items. */
+export function richMessages(list) {
+  return (list || []).slice().reverse().map((m, idx) => {
+    const type = m.type || m.role || 'message';
+    const id = m.id || `${type}:${m.time?.created || idx}`;
+    if (type === 'user') {
+      const text = m.text || (Array.isArray(m.content) ? m.content.filter(p => p.type === 'text').map(p => p.text).join('\n') : '');
+      return { ...m, id, type: 'user', text, files: Array.isArray(m.files) ? m.files : [] };
+    }
+    if (type === 'assistant') {
+      const content = Array.isArray(m.content) && m.content.length
+        ? m.content
+        : (m.text ? [{ type: 'text', text: m.text }] : []);
+      return {
+        ...m, id, type: 'assistant', content,
+        error: m.error ? { message: errorText(m.error, 'The model returned an error') } : (m.failed ? { message: 'Turn failed' } : null),
+      };
+    }
+    if (type === 'idle') {
+      return {
+        ...m, id, type: 'idle', outcome: m.outcome || (m.error ? 'failed' : 'succeeded'),
+        error: m.error ? { message: errorText(m.error, 'Run failed') } : null,
+      };
+    }
+    return { ...m, id, type };
+  });
+}

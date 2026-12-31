@@ -28,6 +28,7 @@
         <button type="button" class="cmd-btn test-switch" id="test-mode" role="switch" aria-checked="false">Test mode: Off</button>
         <button type="button" class="cmd-btn" id="pause" disabled title="Needs a new fleet-api route, coming next">Pause fleet</button>
         <button type="button" class="cmd-btn primary" id="new-ticket">New ticket <kbd>T</kbd></button>
+        <button type="button" class="cmd-btn" id="open-assistant" aria-expanded="false" aria-controls="assistant-panel">Assistant <span class="count-pill" id="assistant-unread" hidden>0</span></button>
       </div>
     </header>
     <div class="test-banner" id="test-banner" role="status" hidden>TEST MODE — Made-up agents only. Nothing is sent or read from fleet-api.</div>
@@ -50,11 +51,12 @@
           <div class="act-list" id="activity"></div>
         </section>
       </div>
-      <aside class="inspector" aria-label="Selected agent">
+      <aside class="inspector" id="inspector" aria-label="Selected agent">
         <div class="insp-head" id="insp-head"></div>
         <div class="insp-feed" id="insp-feed"></div>
         <div class="action-dock" id="dock"></div>
       </aside>
+      <aside class="assistant-panel" id="assistant-panel" aria-label="Assistant chat" hidden></aside>
     </main>
   </div>
 
