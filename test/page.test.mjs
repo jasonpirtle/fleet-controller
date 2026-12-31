@@ -127,13 +127,13 @@ test('sample agent filters and project picker work in Board and Topology without
   topo.getBoundingClientRect = oldRect;
   topo.clientWidth = 1000;
   topo.clientHeight = 600;
-  assert.match(get('topo').innerHTML, /class="t-avatar-circle"[^>]*r="25"/);
+  assert.match(get('topo').innerHTML, /class="t-avatar-circle"[^>]*r="34"/);
   get('topo').scrollTop = 123;
   choose('anvil');
   assert.equal(get('topo').scrollTop, 123);
   chooseFilter('working');
   assert.equal(get('topo').scrollTop, 0);
-  assert.match(get('topo').innerHTML, /class="t-avatar-circle"[^>]*r="25"/);
+  assert.match(get('topo').innerHTML, /class="t-avatar-circle"[^>]*r="34"/);
   assert.match(get('topo-agent-filters').innerHTML, /class="chip active" id="topology-filter-working"/);
   press('1');
   assert.match(get('show-chips').innerHTML, /class="chip active" id="board-filter-working"/);

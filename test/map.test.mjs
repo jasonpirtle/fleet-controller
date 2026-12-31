@@ -302,7 +302,7 @@ test('circle topology handles zero, one, two, and six stable ticket branches plu
       return false;
     };
     for (const path of [...L.branchPaths, ...L.linkPaths]) for (let i = 1; i < path.points.length; i += 1) {
-      for (const box of L.labels) assert.equal(crosses(path.points[i - 1], path.points[i], box), false, `branch ${path.ticket} avoids ${box.kind}`);
+      for (const box of L.labels) assert.equal(crosses(path.points[i - 1], path.points[i], box), false, `branch ${path.ticket} avoids ${box.kind}: ${JSON.stringify({ a: path.points[i - 1], b: path.points[i], box })}`);
     }
   }
   const two = [mkTicket(0), mkTicket(1)], extended = [...two, mkTicket(2)];
@@ -315,6 +315,59 @@ test('circle topology handles zero, one, two, and six stable ticket branches plu
     assert.equal(STAGE_COLORS.plan, '#7c3aed');
     assert.deepEqual(COMM_COLORS, { ticket: '#38bdf8', message: '#a78bfa' });
   assert.notEqual(circleCurve({ x: 1, y: 1, radius: 20 }, { x: 200, y: 100, radius: 20 }), circleCurve({ x: 200, y: 100, radius: 20 }, { x: 1, y: 1, radius: 20 }, true));
+});
+
+test('topology circles scale from 68px to 96px at measured window widths without label or line overlap', () => {
+  const mkTicket = i => ({
+    id: `tkt_scale_${i}`, workspace: `project-${i}`, request: `Work item ${i}`, stage: 'build', state: 'open',
+    hops: [{ agent: 'pm', started: now - (100 - i) * 1000 }, { agent: 'fe', started: now - (90 - i) * 1000 }],
+  });
+  const seatsFor = tickets => tickets.flatMap(t => ['pm', 'fe'].map((name, i) => ({
+    id: `seat:${t.workspace}:${t.id}:${name}`, name, workspace: t.workspace, ticket: t.id, stage: i ? 'build' : 'plan',
+    column: i ? 'build' : 'plan', seat: true, working: i === 1, state: i ? 'working' : 'done', job: `${name} job`,
+  })));
+  for (const viewportWidth of [1100, 1440, 1920, 2560]) {
+    let stableSize = null;
+    for (const count of [1, 3, 6]) {
+      const tickets = Array.from({ length: count }, (_, i) => mkTicket(i));
+      const links = tickets.map(ticket => ({ kind: 'ticket', ticket: ticket.id, from: 'pm', to: 'fe' }));
+      const L = circleLayout(seatsFor(tickets), tickets, links, { minWidth: viewportWidth - 400, viewportWidth });
+      assert.ok(L.circleR >= 34 && L.circleR <= 48);
+      if (stableSize) assert.deepEqual([L.circleR, L.seatStep], stableSize, `${viewportWidth}px: ticket count does not change circle size or spacing`);
+      else stableSize = [L.circleR, L.seatStep];
+      if (viewportWidth === 1100) assert.equal(L.circleR, 34, 'tight width keeps circles at the 68px minimum');
+      if (viewportWidth === 1440) assert.ok(L.circleR > 34 && L.circleR < 48, 'intermediate width uses spare room');
+      if (viewportWidth >= 1920) assert.equal(L.circleR, 48, 'wide view grows circles to 96px and caps there');
+      assert.ok(L.seatStep >= 118 && L.seatStep <= 146, 'spacing grows with the circle radius');
+      assert.equal(L.nodes.filter(n => !n.human).every(n => n.radius >= 34 && n.radius <= 48), true);
+      assert.ok(L.width >= viewportWidth - 400);
+      assert.equal(L.labels.filter(box => box.kind.startsWith('ticket-')).every(box => box.height >= 16), true);
+      for (let i = 0; i < L.nodes.length; i += 1) for (let j = i + 1; j < L.nodes.length; j += 1) {
+        const a = L.nodes[i], b = L.nodes[j], ar = (a.radius || L.circleR) + (a.working ? 11 : 5), br = (b.radius || L.circleR) + (b.working ? 11 : 5);
+        assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= ar + br, `${viewportWidth}px, ${count} tickets: ${a.id} and ${b.id} rings stay apart`);
+      }
+      for (const node of L.nodes.filter(n => n.working && !n.human)) {
+        const label = L.labels.find(box => box.kind === 'name-status' && box.id === node.id);
+        assert.ok(label && label.y >= node.y + node.radius + 11, `${node.id} name clears its working ring`);
+      }
+      for (const box of L.labels.filter(label => label.kind.startsWith('ticket-'))) for (const node of L.nodes) {
+        const radius = (node.radius || L.circleR) + (node.working ? 11 : node.tokens != null ? 5 : 0);
+        const dx = Math.max(box.x - node.x, 0, node.x - (box.x + box.width));
+        const dy = Math.max(box.y - node.y, 0, node.y - (box.y + box.height));
+        assert.ok(dx * dx + dy * dy >= radius * radius, `${viewportWidth}px, ${count} tickets: ${box.kind} avoids ${node.id}'s rings`);
+      }
+      const crossesBox = (a, b, box) => {
+        if (a[1] === b[1]) return a[1] >= box.y && a[1] <= box.y + box.height && Math.max(a[0], b[0]) > box.x && Math.min(a[0], b[0]) < box.x + box.width;
+        if (a[0] === b[0]) return a[0] >= box.x && a[0] <= box.x + box.width && Math.max(a[1], b[1]) > box.y && Math.min(a[1], b[1]) < box.y + box.height;
+        return false;
+      };
+      for (const path of [...L.branchPaths, ...L.linkPaths]) for (let i = 1; i < path.points.length; i += 1) {
+        for (const box of L.labels.filter(label => label.kind.startsWith('ticket-'))) {
+          assert.equal(crossesBox(path.points[i - 1], path.points[i], box), false, `${viewportWidth}px, ${count} tickets: ${path.ticket} line avoids ${box.kind}`);
+        }
+      }
+    }
+  }
 });
 
 test('the person is not also an agent, and unknown usage is not zero', () => {
