@@ -365,7 +365,7 @@ function drawTopology() {
   put($('topo-chips'), chips('topo', [['all', 'All flows'], ['ticket', `<span class="dot" data-color="${COMM_COLORS.ticket}"></span>Tickets`], ['msg', `<span class="dot" data-color="${COMM_COLORS.message}"></span>Messages`]]) + (SAMPLE ? '<button type="button" class="chip primary" id="simulate">Simulate a hand-off</button>' : ''));
   const rawLinks = view.links.filter(l => filter.topo === 'all' || kindOf(l) === filter.topo);
   const box = canvas.getBoundingClientRect();
-  const L = circleLayout(topologyAll, view.d.tickets || [], rawLinks, { minWidth: canvas.clientWidth || box.width, minHeight: canvas.clientHeight || box.height });
+  const L = circleLayout(topologyAll, view.d.tickets || [], rawLinks, { minWidth: canvas.clientWidth || box.width, minHeight: canvas.clientHeight || box.height, viewportWidth: globalThis.innerWidth || canvas.clientWidth || box.width });
   const links = rawLinks.map(l => {
     const route = l.ticket ? L.routes.get(String(l.ticket)) : null;
     return { ...l, agentFrom: l.from, agentTo: l.to, from: route?.get(l.from) || L.alias.get(l.from) || l.from, to: route?.get(l.to) || L.alias.get(l.to) || l.to };
@@ -389,9 +389,10 @@ function drawTopology() {
       ? (() => {
           const side = branch.side;
           const edgeX = a.x + side * (a.radius + 3);
-          const trunkX = a.x + side * 64;
-          const firstY = b.y - 25;
-          const endX = b.x - side * (b.radius + 3);
+           const trunkOffset = L.seatOffset + (L.seatsPerRow - 1) * L.seatStep + (L.seatStep - 12) / 2 + 12;
+           const trunkX = a.x + side * trunkOffset;
+           const firstY = b.y - b.radius;
+           const endX = b.x - side * (b.radius + 3);
           return `M${edgeX} ${a.y}L${trunkX} ${a.y}L${trunkX} ${firstY}L${endX} ${firstY}L${endX} ${b.y}`;
         })()
       : circleCurve(a, b, back, L.nodes, L.width, L.height, L.labels);
@@ -433,7 +434,7 @@ function drawTopology() {
       const project = ticket.workspace || 'Unknown project', stage = ticket.stage || 'unknown stage';
       const shown = title.length > 44 ? `${title.slice(0, 43)}…` : title;
       const ticketNo = String(ticket.id || '');
-      return `<text class="t-branch-title" x="${labelCenterX}" y="${top + 10}" text-anchor="middle"><title>${h(fullRequest)}</title>${h(shown)}</text><text class="t-branch-number" x="${labelCenterX}" y="${top + 21}" text-anchor="middle"><title>${h(ticketNo)}</title>${h(ticketNo.length > 24 ? `${ticketNo.slice(0, 21)}…` : ticketNo)}</text><text class="t-branch-meta" x="${labelCenterX}" y="${top + 32}" text-anchor="middle"><title>${h(`${project} · ${stage}`)}</title>${h(`${project.length > 34 ? `${project.slice(0, 33)}…` : project} · ${stage}`)}</text>`;
+      return `<text class="t-branch-title" x="${labelCenterX}" y="${top + 14}" text-anchor="middle"><title>${h(fullRequest)}</title>${h(shown)}</text><text class="t-branch-number" x="${labelCenterX}" y="${top + 30}" text-anchor="middle"><title>${h(ticketNo)}</title>${h(ticketNo.length > 24 ? `${ticketNo.slice(0, 21)}…` : ticketNo)}</text><text class="t-branch-meta" x="${labelCenterX}" y="${top + 46}" text-anchor="middle"><title>${h(`${project} · ${stage}`)}</title>${h(`${project.length > 34 ? `${project.slice(0, 33)}…` : project} · ${stage}`)}</text>`;
     }).join('')}
     ${L.activeCount ? `<text class="t-group-title" x="28" y="${L.activeY - 42}">Working / in conversation</text>` : ''}
     <text class="t-group-title" x="28" y="${L.idleY - 42}">Idle · ${L.idleCount}</text>
@@ -457,8 +458,8 @@ function drawTopology() {
         ${selectedId === selected ? `<circle class="t-selection-ring" cx="${n.x}" cy="${n.y}" r="${r + 8}"/>` : ''}${ctxRing}${workingRing}<circle class="t-avatar-circle" cx="${n.x}" cy="${n.y}" r="${r}"/>
         ${human ? '' : `<circle class="t-focus" cx="${n.x}" cy="${n.y}" r="${r + 13}"/>`}
         <text class="t-initials" x="${n.x}" y="${n.y + 4}">${h(initials(fullName))}</text>${alert}
-        <text class="t-circle-name" x="${n.x}" y="${n.y + r + 18}" text-anchor="middle"><title>${h(fullName)}</title>${h(shortName)}</text>
-        <text class="t-circle-status" x="${n.x}" y="${n.y + r + 33}" text-anchor="middle">${h(stateLabel)}</text>
+         <text class="t-circle-name" x="${n.x}" y="${n.y + r + 25}" text-anchor="middle"><title>${h(fullName)}</title>${h(shortName)}</text>
+         <text class="t-circle-status" x="${n.x}" y="${n.y + r + 42}" text-anchor="middle">${h(stateLabel)}</text>
       </g>`;
     }).join('')}</svg>`);
   canvas.scrollTop = scrollTop;
