@@ -86,6 +86,14 @@ test('topology movement stops for reduced-motion preferences', () => {
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.t-edge\.dash\s*\{\s*animation:\s*none/);
 });
 
+test('communication lines have keyboard targets, a 14px hit area, and line colors independent of stage colors', () => {
+  assert.match(controller, /class="t-handoff" role="button" tabindex="0" data-handoff=/);
+  assert.match(css, /\.t-edge-hit\s*\{[^}]*stroke-width:\s*14px/);
+  assert.match(controller, /COMM_COLORS/);
+  assert.match(controller, /t-comm-key/);
+  assert.doesNotMatch(controller, /<path[^>]*title=/);
+});
+
 test('context rings rotate around their own SVG circle', () => {
   assert.match(rule('.t-context-ring'), /transform-box:\s*fill-box/);
   assert.match(rule('.t-context-ring'), /transform-origin:\s*center/);

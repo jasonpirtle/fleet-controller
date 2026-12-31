@@ -42,7 +42,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   const writes = [];
   let failTeamRead = false;
   let tickets = [
-    { id: 'tkt_seat_app', workspace: 'app', request: 'Fix <img src=x onerror=alert(1)>', state: 'open', stage: 'build', hops: [{ stage: 'build', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_app', state: 'running', started: new Date().toISOString() }] },
+    { id: 'tkt_seat_app', workspace: 'app', request: 'Fix <img src=x onerror=alert(1)>\nSecond request line\nThird request line\nFourth request line\nFifth request line', state: 'open', stage: 'build', hops: [{ stage: 'build', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_app', state: 'running', started: new Date().toISOString() }] },
     { id: 'tkt_seat_docs', workspace: 'documentation-reference-architecture', request: 'Document the API', state: 'open', stage: 'test', hops: [{ stage: 'test', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_docs', state: 'running', started: new Date().toISOString() }] },
     { id: 'tkt_seat_next', workspace: 'next', request: 'Continue at test', state: 'open', stage: 'test', hops: [{ stage: 'build', agent: 'fe', session_id: 'ses_seat_old', state: 'done' }, { stage: 'test', agent: 'pt', session_id: 'ses_seat_pt', state: 'running', started: new Date().toISOString() }] },
     { id: 'tkt_seat_ended', workspace: 'ended', request: 'Finished hop', state: 'open', hops: [{ stage: 'build', agent: 'pe', session_id: 'ses_seat_ended', state: 'done' }] },
@@ -104,8 +104,60 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
           state: 'sent',
           topic: 'Ship exact SHA?',
           created_at: Date.now() - 30_000,
+        }, {
+          msg_id: 'send_live_unresolved',
+          item_id: 'msg_missing_payload',
+          sender: 'anvil',
+          recipient: 'wire',
+          state: 'sent',
+          topic: 'ln_missing_launch',
+          created_at: Date.now() - 10_000,
+        }, {
+          msg_id: 'send_live_old_row',
+          item_id: 'msg_absent_old_row',
+          sender: 'forge',
+          recipient: 'wire',
+          state: 'sent',
+          topic: 'Older than six hours',
+          created_at: Date.now() - 7 * 3600_000,
+        }, {
+          msg_id: 'send_live_lch',
+          item_id: 'lch_demo',
+          session_id: 'ses_anvil_1',
+          sender: 'anvil',
+          recipient: 'wire',
+          state: 'sent',
+          topic: 'send-114db0f9',
+          created_at: Date.now() - 3_000,
+        }, {
+          msg_id: 'send_live_session',
+          item_id: 'item_session_hit',
+          session_id: 'ses_anvil_1',
+          sender: 'anvil',
+          recipient: 'wire',
+          state: 'sent',
+          topic: 'send-44ab21',
+          created_at: Date.now() - 2_000,
+        }, {
+          msg_id: 'send_live_old',
+          item_id: 'msg_absent_old',
+          sender: 'wire',
+          recipient: 'anvil',
+          state: 'sent',
+          topic: 'Older update',
+          created_at: Date.now() - 40_000,
+        }, {
+          msg_id: 'send_live_resolved',
+          item_id: 'msg_live_dup',
+          sender: 'wire',
+          recipient: 'anvil',
+          state: 'sent',
+          topic: 'm4',
+          created_at: Date.now() - 20_000,
         }],
       },
+      '/sessions/ses_anvil_1/messages': { data: [{ id: 'item_session_hit', type: 'user', text: 'Full text read from the session by item_id.' }] },
+      '/launches/lch_demo': { data: { id: 'lch_demo', text: 'Full request read from the launch record.' } },
       '/agents/human-supervisor/inbox': { session_id: 'ses_dynamic_99', data: inbox },
     };
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -291,6 +343,14 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   }
   assert.notEqual(topologyNode(appSeat), topologyNode(docsSeat));
   assert.ok(get('topo').innerHTML.includes('tkt_seat_app'));
+  assert.match(get('topo').innerHTML, /aria-label="Communication line key"/);
+  assert.match(get('topo').innerHTML, /Sent back/);
+  assert.match(get('topo').innerHTML, /data-line-color="#38bdf8"/);
+  assert.match(get('topo').innerHTML, /data-line-color="#a78bfa"/);
+  assert.match(get('topo').innerHTML, /data-fill="#38bdf8"/);
+  assert.match(get('topo').innerHTML, /data-fill="#a78bfa"/);
+  assert.match(get('topo').innerHTML, /t-branch-number[^]*tkt_seat_app/);
+  assert.ok(get('topo').innerHTML.indexOf('t-comm-key') < get('topo').innerHTML.indexOf('<svg'), 'line key occupies its own row outside the map drawing');
   const flowHtml = get('topo').innerHTML;
   assert.ok(flowHtml.includes('seat:flow:tkt_flow_live'));
   assert.ok(flowHtml.includes('Done'));
@@ -307,6 +367,76 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.doesNotMatch(get('topo').innerHTML, /class="t-branch-edge"/);
   assert.ok((get('topo').innerHTML.match(/class="t-edge msg/g) || []).length > 0);
   chooseTopo('all');
+  const ticketLineKey = get('topo').innerHTML.match(/data-handoff="([^"]*tkt_seat_app[^"]*)"/)?.[1].replaceAll('&#62;', '>').replaceAll('&#60;', '<');
+  assert.ok(ticketLineKey, 'ticket line has a keyboard-operable detail target');
+  const fakeHandoff = { dataset: { handoff: ticketLineKey }, focus() {}, closest: () => null };
+  on.click({ target: { closest: sel => sel === '[data-handoff]' ? fakeHandoff : null } });
+  assert.equal(get('handoff-detail').hidden, false, `opened ${ticketLineKey}`);
+  assert.match(get('handoff-detail').innerHTML, /Ticket details/);
+  assert.match(get('handoff-detail').innerHTML, /Fix &#60;img src=x onerror=alert\(1\)&#62;/);
+  assert.match(get('handoff-detail').innerHTML, /tkt_seat_app/);
+  assert.match(get('handoff-detail').innerHTML, /Show all/);
+  const showAll = { dataset: { handoffShowAll: 'tkt_seat_app:0' } };
+  on.click({ target: { closest: sel => sel === '#handoff-detail' ? {} : sel === '[data-handoff-show-all]' ? showAll : null } });
+  assert.match(get('handoff-detail').innerHTML, /Fifth request line/);
+  assert.equal(writes.length, 0, 'opening a hand-off only reads data');
+  const beforeRefreshReads = reads.length;
+  fakes.document.hidden = false;
+  intervalFns[0]();
+  await waitFor(() => reads.length > beforeRefreshReads);
+  assert.equal(get('handoff-detail').hidden, false, 'refresh keeps the selected detail open');
+  assert.match(get('handoff-detail').innerHTML, /tkt_seat_app/);
+  const messageKey = get('topo').innerHTML.match(/data-handoff="([^"]*anvil[^"]*wire[^"]*message[^"]*)"/)?.[1].replaceAll('&#62;', '>').replaceAll('&#60;', '<');
+  assert.ok(messageKey);
+  on.click({ target: { closest: sel => sel === '[data-handoff]' ? { dataset: { handoff: messageKey }, focus() {}, closest: () => null } : null } });
+  await waitFor(() => get('handoff-detail').innerHTML.includes('Full text read from the session by item_id.'));
+  assert.match(get('handoff-detail').innerHTML, /Full text read from the session by item_id/);
+  const resolvedKey = get('topo').innerHTML.match(/data-handoff="([^"]*wire[^"]*anvil[^"]*message[^"]*)"/)?.[1].replaceAll('&#62;', '>').replaceAll('&#60;', '<');
+  assert.ok(resolvedKey);
+  on.click({ target: { closest: sel => sel === '[data-handoff]' ? { dataset: { handoff: resolvedKey }, focus() {}, closest: () => null } : null } });
+  assert.match(get('handoff-detail').innerHTML, /Ship exact SHA\?/);
+  assert.match(get('handoff-detail').innerHTML, /Hand-offs \(2\)/);
+  const listedTimes = [...get('handoff-detail').innerHTML.matchAll(/<time datetime="([^"]+)"/g)].map(m => Date.parse(m[1]));
+  assert.equal(listedTimes.length, 2);
+  assert.ok(listedTimes[0] > listedTimes[1], 'a grouped line lists newest hand-off first');
+  on.keydown({ key: 'Escape', target: {}, preventDefault() {} });
+  assert.equal(get('handoff-detail').hidden, true);
+  press('3');
+  assert.match(get('activity').innerHTML, /tkt_seat_app/);
+  assert.match(get('activity').innerHTML, /data-handoff=/);
+  assert.match(get('activity').innerHTML, /data-text-color="#38bdf8"/);
+  assert.match(get('activity').innerHTML, /Sent back/);
+  assert.match(get('activity').innerHTML, /Message, click to read/);
+  assert.doesNotMatch(get('activity').innerHTML, /send-114db0f9/);
+  const clickActivityMove = (id, agent) => {
+    const rowHtml = get('activity').innerHTML.match(new RegExp(`<div class="act-row"[^>]*data-handoff="([^"]*)"[^>]*data-handoff-move="${id}"[^>]*>`));
+    assert.ok(rowHtml, `activity row ${id} is actionable`);
+    const key = rowHtml[1].replaceAll('&#62;', '>').replaceAll('&#60;', '<').replaceAll('&#58;', ':');
+    const row = { dataset: { agent } };
+    const target = { dataset: { handoff: key, handoffMove: id }, focus() {}, closest: selector => selector === '.act-row' ? row : null };
+    on.click({ target: { closest: selector => selector === '[data-handoff]' ? target : null } });
+  };
+  clickActivityMove('send_live_old:anvil', 'anvil');
+  assert.match(get('handoff-detail').innerHTML, /Topic: Older update/);
+  assert.doesNotMatch(get('handoff-detail').innerHTML, /Ship exact SHA/);
+  clickActivityMove('send_live_old_row:wire', 'wire');
+  assert.match(get('handoff-detail').innerHTML, /Topic: Older than six hours/);
+  clickActivityMove('send_live_lch:wire', 'wire');
+  await waitFor(() => get('handoff-detail').innerHTML.includes('Full request read from the launch record.'));
+  assert.ok(reads.includes('/launches/lch_demo'), 'launch item IDs are resolved through the launch read');
+  assert.match(get('handoff-detail').innerHTML, /Full request read from the launch record/);
+  assert.doesNotMatch(get('handoff-detail').innerHTML, /send-114db0f9/);
+  const activityTicket = get('activity').innerHTML.match(/<div class="act-row"[^>]*data-handoff="([^"]*tkt_seat_app[^"]*)"[^>]*data-focus="row-[^"]*"[^>]*>/);
+  assert.ok(activityTicket, 'ticket activity row has detail action');
+  const activityKey = activityTicket[1].replaceAll('&#62;', '>').replaceAll('&#60;', '<');
+  const activityRow = { dataset: { agent: 'seat:app:tkt_seat_app' } };
+  const ticketActivityTarget = { dataset: { handoff: activityKey, handoffMove: 'tkt_seat_app:0' }, focus() {}, closest: child => child === '.act-row' ? activityRow : null };
+  on.click({ target: { closest: sel => sel === '[data-handoff]' ? ticketActivityTarget : null } });
+  assert.ok(get('insp-head').innerHTML.includes('fe'), 'Activity click still selects its ticket agent');
+  assert.match(get('handoff-detail').innerHTML, /Ticket details/);
+  assert.match(get('handoff-detail').innerHTML, /From<\/dt><dd>Jay/);
+  assert.match(get('handoff-detail').innerHTML, /To<\/dt><dd>fe \(frontend engineer\)/);
+  assert.doesNotMatch(get('handoff-detail').innerHTML, /seat:app:tkt_seat_app/);
   on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'seat:flow:tkt_flow_live:pm' } } : null } });
   assert.match(get('insp-feed').innerHTML, /Read its conversation/);
   assert.doesNotMatch(get('dock').innerHTML, /data-do="stop"/);
