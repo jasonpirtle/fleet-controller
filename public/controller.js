@@ -13,6 +13,7 @@ const HELM_BASE = 'http://127.0.0.1:8840/#s=';
 let inspectorTab = localStorage.getItem('fleet-controller-inspector-tab') === 'session' ? 'session' : 'overview';
 const inspectorSessions = new Map();
 const inspectorDrafts = new Map(), inspectorSendErrors = new Map(), inspectorSending = new Set();
+const inspectorClearDrafts = new Set();
 let restoreInspectorDraftFocus = false;
 const initials = name => (name.split(/[-_. ]+/).filter(Boolean).map(w => w[0]).join('').slice(0, 2) || '?').toUpperCase().padEnd(2, name[1]?.toUpperCase() || '');
 const COLORS = { pm: '#7c3aed', be: '#0369a1', pe: '#0369a1', sr: '#4338ca', fe: '#b45309', devops: '#0e7490', pt: '#15803d', qa: '#15803d', po: '#be185d' };
@@ -650,12 +651,16 @@ function putInspectorFeed(html) {
   const oldInput = feed.querySelector('[data-inspector-message-input]');
   let restoreFocus = restoreInspectorDraftFocus;
   if (oldInput) {
-    const draft = inspectorDrafts.get(oldInput.dataset.inspectorMessageInput) || {};
-    restoreFocus = restoreFocus && draft.restoreFocus;
-    inspectorDrafts.set(oldInput.dataset.inspectorMessageInput, {
-      ...draft, text: oldInput.value, start: oldInput.selectionStart, end: oldInput.selectionEnd,
-      focused: document.activeElement === oldInput,
-    });
+    const id = oldInput.dataset.inspectorMessageInput;
+    if (inspectorClearDrafts.delete(id)) restoreFocus = false;
+    else {
+      const draft = inspectorDrafts.get(id) || {};
+      restoreFocus = restoreFocus && draft.restoreFocus;
+      inspectorDrafts.set(id, {
+        ...draft, text: oldInput.value, start: oldInput.selectionStart, end: oldInput.selectionEnd,
+        focused: document.activeElement === oldInput,
+      });
+    }
   }
   const top = oldLog?.scrollTop || 0;
   const following = oldLog ? oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight < 80 : true;
@@ -677,6 +682,8 @@ function putInspectorFeed(html) {
       input.focus({ preventScroll: true });
       input.setSelectionRange?.(draft.start ?? input.value.length, draft.end ?? input.value.length);
     }
+  } else if (input && inspectorClearDrafts.delete(input.dataset.inspectorMessageInput)) {
+    input.value = '';
   }
 }
 
@@ -696,7 +703,7 @@ function renderInspectorSession(s) {
   else {
     let cache = inspectorSessions.get(session);
     if (!cache) { cache = { loading: false, items: [], error: '', nextRead: 0 }; inspectorSessions.set(session, cache); }
-    if (!SAMPLE && !cache.loading && Date.now() >= cache.nextRead) {
+    if (A.mayReadSession(cache, Date.now(), inspectorTab === 'session', SAMPLE)) {
       cache.loading = true;
       cache.nextRead = Date.now() + 5000;
       load(`/api/sessions/${encodeURIComponent(session)}/messages`).then(r => {
@@ -1455,6 +1462,7 @@ document.addEventListener('submit', async e => {
   if (result?.ok) {
     inspectorDrafts.delete(id);
     inspectorSendErrors.delete(id);
+    inspectorClearDrafts.add(id);
   } else inspectorSendErrors.set(id, result?.error || 'Message could not be sent.');
   draw();
 });

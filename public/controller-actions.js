@@ -117,3 +117,8 @@ export function richMessages(list) {
     return { ...m, id, type };
   });
 }
+
+/** A Session-tab read is eligible only while open, after the interval, and with no request in flight. */
+export function mayReadSession(cache, now, sessionOpen = true, sample = false) {
+  return !sample && sessionOpen && !cache.loading && now >= cache.nextRead;
+}

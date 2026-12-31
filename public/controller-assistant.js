@@ -105,7 +105,7 @@ export function renderInspectorMessages(messages, agentId) {
     if (content.length) return renderMessage({ ...msg, content }, chat, agentId);
     if (msg.error) return renderMessage({ ...msg, content: [] }, chat, agentId);
     return msg.time?.completed
-      ? `<div class="chat-msg assistant" data-msg-id="${h(msg.id)}"><div class="chat-atext">Assistant turn completed.</div></div>`
+      ? `<div class="chat-msg assistant" data-msg-id="${h(msg.id)}"><div class="chat-atext">This turn has no visible messages.</div></div>`
       : `<div class="chat-msg assistant" data-msg-id="${h(msg.id)}"><div class="chat-typing" aria-label="Working"><i></i><i></i><i></i></div></div>`;
   }).join('');
 }
