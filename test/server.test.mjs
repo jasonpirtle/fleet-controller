@@ -71,16 +71,20 @@ test('every proxied route has a contract, and it catches drift', () => {
   assert.deepEqual(problems('/agents/human-supervisor/inbox', 200, { data: [] }), ['missing field: session_id']);
   assert.deepEqual(problems('/agents/human-supervisor/inbox', 200, { session_id: 'ses_x', data: [{ id: '1' }] }), ['missing field: time', 'missing field: payload']);
   assert.deepEqual(problems('/agents/human-supervisor/inbox', 200, { session_id: 'ses_x', data: [{ id: '1', time: { created: 1 }, payload: { text: 'hi' } }] }), []);
-  assert.deepEqual(problems('/teams/a-team', 200, { data: ['anvil', { agent: 'wire' }] }), []);
-  assert.deepEqual(problems('/teams/a-team', 200, { members: ['anvil'] }), []);
-  assert.deepEqual(problems('/teams/a-team', 200, { roster: [] }), ['team members are not a list']);
+  assert.deepEqual(problems('/teams/a-team', 200, { data: { name: 'a-team', source: 'aios', description: 'Roster', seats: [{ role: 'be', pin: ['anvil'] }, { role: 'sup', count: 1 }] } }), []);
+  assert.deepEqual(problems('/teams/a-team', 200, { data: ['anvil'] }), ['team data.seats is not a list']);
+  assert.deepEqual(problems('/teams/a-team', 200, { members: ['anvil'] }), ['team data.seats is not a list']);
 });
 
-test('load accepts the fleet-api A-TEAM members list', async () => {
+test('load extracts pinned A-TEAM members and tolerates seats without pins', async () => {
   const got = await load('/api/teams/a-team', async () => ({
-    ok: true, status: 200, json: async () => ({ members: ['anvil', 'wire'] }),
+    ok: true, status: 200, json: async () => ({ data: { seats: [{ pin: ['anvil', 'wire'] }, { role: 'sup' }] } }),
   }));
   assert.deepEqual(got, { data: ['anvil', 'wire'] });
+  const bad = await load('/api/teams/a-team', async () => ({
+    ok: true, status: 200, json: async () => ({ data: { name: 'a-team' } }),
+  }));
+  assert.match(bad.error, /unexpected reply/);
 });
 
 test('load keeps session_id when returned by inbox', async t => {

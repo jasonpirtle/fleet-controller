@@ -30,8 +30,9 @@ export async function load(path, fetchImpl = fetch) {
       return Array.isArray(body?.events) ? { events: body.events, head: body.head ?? 0 } : { error: `unexpected reply from ${path}` };
     }
     if (path === '/api/teams/a-team') {
-      const members = Array.isArray(body?.data) ? body.data : body?.members;
-      return Array.isArray(members) ? { data: members } : { error: `unexpected reply from ${path}` };
+      const seats = body?.data?.seats;
+      if (!Array.isArray(seats)) return { error: `unexpected reply from ${path}` };
+      return { data: seats.flatMap(seat => Array.isArray(seat?.pin) ? seat.pin : []) };
     }
     if (!Array.isArray(body?.data)) return { error: `unexpected reply from ${path}` };
     return {

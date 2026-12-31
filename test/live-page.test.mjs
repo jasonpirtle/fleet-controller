@@ -88,7 +88,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
       '/permissions': { data: [] },
       '/tickets': { data: tickets },
       '/workspaces': { data: [{ name: 'app', exists: true, git: true }, { name: 'documentation-reference-architecture', exists: true, git: true }, { name: 'next', exists: true, git: true }, { name: 'empty-project', exists: true, git: true }] },
-      '/teams/a-team': { data: ['anvil', 'po-agent', 'human-supervisor'] },
+      '/teams/a-team': { data: { name: 'a-team', source: 'aios', description: 'Test roster', seats: [{ role: 'be', pin: ['anvil'] }, { role: 'po', pin: ['po-agent'] }, { role: 'sup', pin: ['human-supervisor'] }, { role: 'empty' }] } },
       '/handshakes': {
         data: [{
           msg_id: 'send_live_dup',
