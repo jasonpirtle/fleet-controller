@@ -63,6 +63,13 @@ test('desktop header controls and sample connection label stay on one line', () 
   assert.doesNotMatch(controller, /textContent\s*=\s*'Sample data, nothing is sent'/);
 });
 
+test('Assistant is the primary header action while New ticket remains keyboard-accessible', () => {
+  assert.match(html, /<button[^>]*class="cmd-btn primary" id="open-assistant"[^>]*>Assistant/);
+  assert.doesNotMatch(html, /id="new-ticket"/);
+  assert.match(controller, /\{ label: 'New ticket', hint: 'T', run: newTicket \}/);
+  assert.match(controller, /if \(k === 'T'\) return newTicket\(\)/);
+});
+
 test('topology SVG size comes from its attributes, not a CSS width or height rule', () => {
   const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)];
   for (const [, selector, declarations] of rules) {

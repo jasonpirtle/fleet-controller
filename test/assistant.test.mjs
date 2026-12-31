@@ -271,6 +271,22 @@ test('sample chats never read fleet-api, simulate sends locally, and ticket seat
   assert.equal(sends, 0);
 });
 
+test('chat distinguishes a failed context read from a successful read with no session', t => {
+  const noSession = station('quiet', { session: null });
+  let failed = true;
+  const { dom, assistant } = setupAssistant(t, {
+    stations: [noSession],
+    contextReadFailed: () => failed,
+  });
+  assistant.openAgent('quiet');
+  assert.match(dom.root.innerHTML, /The session could not be read\./);
+  assert.doesNotMatch(dom.root.innerHTML, /No session yet\./);
+  failed = false;
+  assistant.render();
+  assert.match(dom.root.innerHTML, /No session yet\./);
+  assert.doesNotMatch(dom.root.innerHTML, /The session could not be read\./);
+});
+
 test('permission replies stay with the requesting agent and failures retain the request', async t => {
   let allowed = null, resolved = [];
   const permission = { id: 'per_7', agent: 'anvil', sessionId: 'ses_anvil_inbox', title: 'Run npm test?' };
