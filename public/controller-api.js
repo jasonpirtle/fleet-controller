@@ -9,6 +9,8 @@ export const SOURCES = {
   drivers: '/api/drivers',
   permissions: '/api/permissions',
   tickets: '/api/tickets',
+  workspaces: '/api/workspaces',
+  aTeam: '/api/teams/a-team',
   handshakes: '/api/handshakes',
   inbox: '/api/inbox',
   launches: '/api/launches',
@@ -26,6 +28,11 @@ export async function load(path, fetchImpl = fetch) {
     if (path === '/api/health' || path === '/controller-meta') return body ? { body } : { error: 'unreadable reply' };
     if (path === '/api/events-recent') {
       return Array.isArray(body?.events) ? { events: body.events, head: body.head ?? 0 } : { error: `unexpected reply from ${path}` };
+    }
+    if (path === '/api/teams/a-team') {
+      const seats = body?.data?.seats;
+      if (!Array.isArray(seats)) return { error: `unexpected reply from ${path}` };
+      return { data: seats.flatMap(seat => Array.isArray(seat?.pin) ? seat.pin : []) };
     }
     if (!Array.isArray(body?.data)) return { error: `unexpected reply from ${path}` };
     return {

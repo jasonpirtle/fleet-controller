@@ -12,6 +12,7 @@ export const CONTRACT = {
   '/drivers': ['name', 'sessions'],
   '/permissions': ['id', 'title'],
   '/tickets': ['id', 'request', 'state', 'hops'],
+  '/teams/a-team': ['name', 'source', 'description', 'seats'],
   '/models': ['id', 'providerID'],
   '/workspaces': ['name', 'exists', 'git'],
   '/roles': ['version', 'data'],
@@ -29,6 +30,11 @@ export function problems(route, status, body) {
   const keys = CONTRACT[route];
   if (!keys) return ['no contract written for this route'];
   if (status !== 200) return [`HTTP ${status}`];
+  if (route === '/teams/a-team') {
+    const data = body?.data;
+    if (!data || typeof data !== 'object' || !Array.isArray(data.seats)) return ['team data.seats is not a list'];
+    return CONTRACT[route].filter(k => !(k in data)).map(k => `missing field: ${k}`);
+  }
   if (route === '/agents/human-supervisor/inbox' && (typeof body?.session_id !== 'string' || !body.session_id)) {
     return ['missing field: session_id'];
   }

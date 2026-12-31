@@ -40,6 +40,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   ];
   const reads = [];
   const writes = [];
+  let failTeamRead = false;
   let tickets = [
     { id: 'tkt_seat_app', workspace: 'app', request: 'Fix <img src=x onerror=alert(1)>', state: 'open', stage: 'build', hops: [{ stage: 'build', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_app', state: 'running', started: new Date().toISOString() }] },
     { id: 'tkt_seat_docs', workspace: 'documentation-reference-architecture', request: 'Document the API', state: 'open', stage: 'test', hops: [{ stage: 'test', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_docs', state: 'running', started: new Date().toISOString() }] },
@@ -62,6 +63,10 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
       return res.end('{"ok":true}');
     }
     reads.push(path);
+    if (path === '/teams/a-team' && failTeamRead) {
+      res.writeHead(503, { 'content-type': 'application/json' });
+      return res.end('{"error":"team file unavailable"}');
+    }
     const routes = {
       '/health': { ok: true, home: 'Live test' },
       '/agents': {
@@ -82,6 +87,8 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
       '/drivers': { data: [] },
       '/permissions': { data: [] },
       '/tickets': { data: tickets },
+      '/workspaces': { data: [{ name: 'app', exists: true, git: true }, { name: 'documentation-reference-architecture', exists: true, git: true }, { name: 'next', exists: true, git: true }, { name: 'empty-project', exists: true, git: true }] },
+      '/teams/a-team': { data: { name: 'a-team', source: 'aios', description: 'Test roster', seats: [{ role: 'be', pin: ['anvil'] }, { role: 'po', pin: ['po-agent'] }, { role: 'sup', pin: ['human-supervisor'] }, { role: 'empty' }] } },
       '/handshakes': {
         data: [{
           msg_id: 'send_live_dup',
@@ -110,7 +117,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
     for (const s of [app, fleet]) { s.closeAllConnections(); s.close(); }
   });
 
-  const on = {}, elements = new Map(), dialogs = [];
+  const on = {}, elements = new Map(), dialogs = [], storage = new Map();
   const element = () => {
     const el = {
       dataset: {}, style: {}, innerHTML: '', textContent: '', scrollTop: 0, returnValue: '',
@@ -138,7 +145,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
     },
     CSS: { escape: s => String(s).replace(/[^\w-]/g, '\\$&') },
     MouseEvent: class MouseEvent {},
-  location: { search: '', hash: '#activity', href: 'http://localhost/#activity', assigned: '', assign(url) { this.assigned = url; } }, history: { replaceState() {} }, localStorage: { getItem: () => null, setItem() {} },
+  location: { search: '', hash: '#activity', href: 'http://localhost/#activity', assigned: '', assign(url) { this.assigned = url; } }, history: { replaceState() {} }, localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
     matchMedia: q => ({ matches: q.includes('reduced-motion') }), addEventListener() {},
      setInterval: (fn, ms) => { intervalFns.push(fn); const id = realSetInterval(fn, ms); intervals.push(id); return id; },
     fetch: (url, init = {}) => realFetch(String(url).startsWith('/') ? base + url : url, String(url).startsWith('/') ? { ...init, headers: { ...init.headers, origin: base } } : init),
@@ -173,7 +180,77 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   };
   const longWorkspace = 'documentation-reference-architecture';
   const appSeat = 'seat:app:tkt_seat_app', docsSeat = `seat:${encodeURIComponent(longWorkspace)}:tkt_seat_docs`, nextSeat = 'seat:next:tkt_seat_next';
+  const press = key => on.keydown({ key, target: {}, preventDefault() {} });
   assert.ok(get('board').innerHTML.includes('data-agent="anvil"'));
+  press('2');
+  const filterOrder = ['working', 'active', 'project', 'ateam', 'all'];
+  const boardFilters = get('show-chips').innerHTML, topoFilters = get('topo-agent-filters').innerHTML;
+  const orderIndexes = filterOrder.map(id => boardFilters.indexOf(`id="board-filter-${id}"`));
+  assert.deepEqual(orderIndexes, [...orderIndexes].sort((a, b) => a - b));
+  for (const id of filterOrder) {
+    assert.ok(boardFilters.includes(`id="board-filter-${id}"`) && boardFilters.includes('filter-count'));
+    assert.ok(topoFilters.includes(`id="topology-filter-${id}"`));
+  }
+  assert.match(boardFilters, /class="chip active" id="board-filter-active"/);
+  assert.ok(boardFilters.includes('empty-project'));
+  press('1');
+  const initialWorking = get('tally').textContent, initialNeeds = get('triage').innerHTML;
+  const chooseFilter = value => on.click({ target: { closest: sel => sel === '[data-filter]' ? { dataset: { filter: 'show', value } } : null } });
+  const chooseProject = value => on.change({ target: { closest: sel => sel === '[data-project-filter]' ? { value } : null } });
+  chooseFilter('working');
+  assert.match(get('show-chips').innerHTML, /class="chip active" id="board-filter-working"/);
+  press('2');
+  assert.match(get('topo-agent-filters').innerHTML, /class="chip active" id="topology-filter-working"/);
+  assert.match(get('board').innerHTML, /seat:app:tkt_seat_app/);
+  assert.match(get('topo').innerHTML, /seat:app:tkt_seat_app/);
+  assert.equal(get('tally').textContent, initialWorking);
+  assert.equal(get('triage').innerHTML, initialNeeds);
+  press('1');
+  chooseProject('app');
+  assert.match(get('board').innerHTML, /seat:app:tkt_seat_app/);
+  assert.doesNotMatch(get('board').innerHTML, /seat:documentation-reference-architecture:tkt_seat_docs/);
+  assert.match(get('show-chips').innerHTML, /class="chip active" id="board-filter-project"/);
+  press('2');
+  assert.match(get('topo-agent-filters').innerHTML, /class="chip active" id="topology-filter-project"/);
+  assert.ok(topologyNode(appSeat));
+  assert.equal(topologyNode(docsSeat), '');
+  assert.ok(storage.get('fleet-controller-agent-filter') === 'project' && storage.get('fleet-controller-agent-project') === 'app');
+  assert.equal(get('tally').textContent, initialWorking);
+  assert.equal(get('triage').innerHTML, initialNeeds);
+  chooseProject('empty-project');
+  press('1');
+  assert.match(get('board').innerHTML, /No agents are on open tickets in empty-project/);
+  press('2');
+  assert.match(get('topo').innerHTML, /No agents are on open tickets in empty-project/);
+  chooseFilter('ateam');
+  assert.ok(topologyNode('anvil'));
+  assert.equal(topologyNode('wire'), '');
+  press('1');
+  assert.match(get('show-chips').innerHTML, /class="chip active" id="board-filter-ateam"/);
+  assert.match(get('show-chips').innerHTML, /A-TEAM <span class="filter-count">2<\/span>/);
+  assert.match(get('board').innerHTML, /data-agent="anvil"/);
+  assert.doesNotMatch(get('board').innerHTML, /data-agent="wire"/);
+  assert.match(get('triage').innerHTML, /data-need="msg_live_alert"/);
+  on.click({ target: { closest: sel => sel === '[data-need]' ? { dataset: { need: 'msg_live_alert' } } : null } });
+  dialogs.at(-1).submit('select');
+  await waitFor(() => get('insp-head').innerHTML.includes('wire'));
+  on.keydown({ key: 'k', ctrlKey: true, target: {}, preventDefault() {} });
+  assert.ok(get('palette-list').innerHTML.includes('wire'));
+  on.keydown({ key: 'Escape', target: {}, preventDefault() {} });
+  assert.equal(get('tally').textContent, initialWorking);
+  assert.equal(get('triage').innerHTML, initialNeeds);
+  chooseFilter('active');
+  assert.match(get('board').innerHTML, /seat:app:tkt_seat_app/);
+  failTeamRead = true;
+  fakes.document.hidden = false;
+  intervalFns[0]();
+  await waitFor(() => get('show-chips').innerHTML.includes('A-TEAM unavailable'));
+  assert.match(get('show-chips').innerHTML, /disabled title="A-TEAM roster could not be loaded"/);
+  assert.ok(get('board').innerHTML.includes('data-agent="anvil"'));
+  failTeamRead = false;
+  fakes.document.hidden = true;
+  chooseFilter('active');
+  press('1');
   for (const [seat, workspace, stage, ticket] of [
     [appSeat, 'app', 'build', 'tkt_seat_app'], [docsSeat, longWorkspace, 'test', 'tkt_seat_docs'], [nextSeat, 'next', 'test', 'tkt_seat_next'],
   ]) {
