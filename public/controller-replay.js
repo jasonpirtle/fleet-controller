@@ -6,7 +6,8 @@ import { HUMAN_NAME } from './controller-map.js';
 export const JAY = 'jay';
 const OPEN = new Set(['open', 'running']);
 const BAD = /^(BLOCKED|FAIL|REJECT)/i, GOOD = /^(PASS|ACCEPT)/i;
-const WORD = { route: 'plans', build: 'builds', test: 'tests', decide: 'decides' };
+const STAGE = { route: 'Plan', build: 'Build', test: 'Test', decide: 'Accept' };
+export const stageOf = step => STAGE[step] || String(step || '').replace(/^./, c => c.toUpperCase());
 
 /** Work-log events of one ticket -> its steps in order, plus what happened to the ticket itself. */
 export function readLog(events) {
@@ -53,7 +54,9 @@ export function timeline({ steps, marks }, now = Date.now()) {
     add({ kind: 'work', agent: s.agent, step: s, from: s.start, to: end }, workTime(end - s.start));
     prev = s.agent; at = end;
   }
-  return { segs, length: t, agents: [...seen], ending: endingOf(marks, steps) };
+  const stages = { [JAY]: 'Ask' };
+  for (const s of steps) stages[s.agent] ||= stageOf(s.step);
+  return { segs, length: t, agents: [...seen], stages, ending: endingOf(marks, steps) };
 }
 
 export function endingOf(marks, steps) {
@@ -108,29 +111,29 @@ const SPEEDS = [0.5, 1, 2, 4];
 const name = agent => (agent === JAY ? HUMAN_NAME : agent);
 const clock = ms => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const day = ms => new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' });
-const R = 34, RING = 2 * Math.PI * (R + 7);
+const R = 42, RING = 2 * Math.PI * (R + 7);
 
 export function createReplay({ root, app, sample = false }) {
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const $ = s => root.querySelector(s);
-  let tickets = [], ticket = null, log = null, line = null, places = {}, t = 0, playing = false, speed = 1, before = 0, timer = null, back = null, shownStep = -2, asked = 0;
+  let tickets = [], ticket = null, log = null, line = null, places = {}, t = 0, playing = false, speed = 1, before = 0, timer = null, back = null, shownStep = -2, asked = 0, note = '';
 
   root.innerHTML = `
-    <header class="rp-top"><span class="rp-banner">Replay</span><span class="rp-past">This is the past. Nothing here changes a live agent.</span><button type="button" class="chip primary" id="rp-close">Back to live</button></header>
+    <header class="rp-top"><span class="rp-banner">Replay</span><span class="rp-past">Showing the past</span><button type="button" class="chip primary" id="rp-close">Back to live</button></header>
     <div class="rp-pick"><label for="rp-ticket">Ticket</label><select id="rp-ticket"></select><span class="rp-ending" id="rp-ending"></span></div>
     <div class="rp-stage" id="rp-stage"></div>
-    <p class="rp-now" id="rp-now" aria-live="off"></p>
+    <p class="rp-now" id="rp-now"></p><pre class="rp-note" id="rp-note" hidden></pre>
     <div class="rp-bar"><svg id="rp-track" viewBox="0 0 1000 8" preserveAspectRatio="none" aria-hidden="true"></svg><input type="range" id="rp-seek" min="0" max="1000" value="0" aria-label="Replay position"></div>
     <div class="rp-controls"><button type="button" class="chip primary" id="rp-play">Play</button><button type="button" class="chip" id="rp-problem">Next problem</button><span class="rp-speeds" role="group" aria-label="Speed">${SPEEDS.map(x => `<button type="button" class="chip" data-speed="${x}" aria-pressed="${x === 1}">${x}×</button>`).join('')}</span><time class="rp-clock" id="rp-clock"></time></div>
-    <ol class="rp-steps" id="rp-steps"></ol>`;
+    <details class="rp-list"><summary id="rp-count">Steps</summary><ol class="rp-steps" id="rp-steps"></ol></details>`;
 
   /** Agents in a row (a column on a narrow screen). Sent-back arcs run on the side away from the names. */
   function drawStage() {
     const stage = $('#rp-stage');
     if (!line?.segs.length) { stage.innerHTML = '<p class="rp-empty">The work log has no steps for this ticket.</p>'; return; }
     const tall = stage.clientWidth < 620, n = line.agents.length;
-    const W = Math.max(280, stage.clientWidth), H = tall ? n * 118 + 20 : 330;
-    places = Object.fromEntries(line.agents.map((a, i) => [a, tall ? { x: 110, y: 62 + i * 118 } : { x: (W / n) * (i + 0.5), y: 200 }]));
+    const W = Math.max(280, stage.clientWidth), H = tall ? n * 130 + 20 : 330;
+    places = Object.fromEntries(line.agents.map((a, i) => [a, tall ? { x: 110, y: 68 + i * 130 } : { x: (W / n) * (i + 0.5), y: 200 }]));
     const path = (a, b) => {
       const A = places[a], B = places[b], jump = line.agents.indexOf(b) - line.agents.indexOf(a), gap = R + 12;
       if (jump === 1) return tall ? `M${A.x} ${A.y + gap}L${B.x} ${B.y - gap - 5}` : `M${A.x + gap} ${A.y}L${B.x - gap - 5} ${B.y}`;
@@ -143,7 +146,7 @@ export function createReplay({ root, app, sample = false }) {
       ${[...edges].map(([key, s]) => `<path class="rp-edge${s.back ? ' back' : ''}" data-edge="${h(key)}" d="${path(s.a, s.b)}" marker-end="url(#rp-ar-off)"/>`).join('')}
       ${line.agents.map(a => {
         const { x, y } = places[a], tx = tall ? x + R + 24 : x, anchor = tall ? 'start' : 'middle';
-        return `<g class="rp-node" data-node="${h(a)}"><circle class="rp-glow" cx="${x}" cy="${y}" r="${R + 15}"/><circle class="rp-circle" cx="${x}" cy="${y}" r="${R}"/><circle class="rp-ring" cx="${x}" cy="${y}" r="${R + 7}" transform="rotate(-90 ${x} ${y})" stroke-dasharray="${RING}" stroke-dashoffset="${RING}"/><text class="rp-initials" x="${x}" y="${y + 6}">${h(name(a).slice(0, 3))}</text>
+        return `<g class="rp-node" data-node="${h(a)}"><circle class="rp-glow" cx="${x}" cy="${y}" r="${R + 15}"/><circle class="rp-circle" cx="${x}" cy="${y}" r="${R}"/><circle class="rp-ring" cx="${x}" cy="${y}" r="${R + 7}" transform="rotate(-90 ${x} ${y})" stroke-dasharray="${RING}" stroke-dashoffset="${RING}"/><text class="rp-initials" x="${x}" y="${y + 6}">${h(line.stages[a])}</text>
           <text class="rp-name" x="${tx}" y="${tall ? y - 4 : y + R + 34}" text-anchor="${anchor}">${h(name(a))}</text><text class="rp-state" x="${tx}" y="${tall ? y + 15 : y + R + 53}" text-anchor="${anchor}"></text></g>`;
       }).join('')}
       <g class="rp-dot" id="rp-dot"><circle class="rp-dot-halo" r="15"/><circle class="rp-dot-core" r="7"/></g></svg>`;
@@ -153,19 +156,22 @@ export function createReplay({ root, app, sample = false }) {
     $('#rp-ending').textContent = line.ending.text;
     $('#rp-ending').className = `rp-ending ${line.ending.cls}`;
     $('#rp-track').innerHTML = line.segs.map(s => `<rect class="rp-seg ${s.kind === 'work' ? resultOf(s.step) : s.kind}" x="${(s.t0 / line.length) * 1000}" width="${Math.max(1, ((s.t1 - s.t0) / line.length) * 1000 - 2)}" height="8"/>`).join('');
-    $('#rp-steps').innerHTML = line.segs.filter(s => s.kind === 'work').map((s, i) => `<li><button type="button" data-jump="${s.t0}" data-step="${i}"><time>${h(clock(s.from))}</time><b>${h(s.agent)}</b><span>${h(s.step.step)}</span><span>${h(span(s.to - s.from))}</span><span class="rp-out ${resultOf(s.step)}">${h(resultOf(s.step) === 'working' ? 'working' : s.step.outcome || s.step.status)}</span></button></li>`).join('');
+    $('#rp-count').textContent = `Steps (${line.segs.filter(x => x.kind === 'work').length})`;
+    $('#rp-steps').innerHTML = line.segs.filter(s => s.kind === 'work').map((s, i) => `<li><button type="button" data-jump="${s.t0}" data-step="${i}"><time>${h(clock(s.from))}</time><b>${h(s.agent)}</b><span>${h(stageOf(s.step.step))}</span><span>${h(span(s.to - s.from))}</span><span class="rp-out ${resultOf(s.step)}">${h(resultOf(s.step) === 'working' ? 'working' : s.step.outcome || s.step.status)}</span></button></li>`).join('');
   }
 
+  /** One short line. The full note is one click away. */
+  const short = text => { const first = String(text).split('\n')[0].trim(); return first.length > 110 ? `${first.slice(0, 109)}…` : first; };
   function say(f) {
     const s = f.seg;
-    if (f.over) return `<b>${h(line.ending.text)}.</b> ${h(span(s.to - line.segs[0].from))} from start to finish, ${line.segs.filter(x => x.kind === 'work').length} steps.`;
-    if (s.kind === 'wait') return `<b>Waiting</b> ${h(span(s.to - s.from))} before the next step.`;
+    if (f.over) return [`<b>${h(line.ending.text)}</b> in ${h(span(s.to - line.segs[0].from))}`, ''];
+    if (s.kind === 'wait') return [`<b>Waiting</b> ${h(span(s.to - s.from))}`, ''];
     if (s.kind === 'work') {
-      const r = resultOf(s.step), end = f.p > 0.8 && r === 'fail' ? ` <span class="rp-out fail">${h(s.step.outcome || 'Failed')}</span> ${h(s.step.why)}` : '';
-      return `<b>${h(s.agent)}</b> ${h(WORD[s.step.step] || s.step.step)}, ${h(span(s.to - s.from))}${s.step.model ? `, on ${h(s.step.model.split('/').pop())}` : ''}.${end}`;
+      const bad = resultOf(s.step) === 'fail' && f.p > 0.6;
+      return [`<b>${h(stageOf(s.step.step))}</b> ${h(s.agent)}${bad ? ` · <span class="rp-out fail">${h(s.step.outcome || 'Failed')}</span>` : ''}`, bad ? s.step.why : ''];
     }
-    const verb = s.kind === 'again' ? `<b>${h(name(s.b))}</b> tries again.` : `<b>${h(name(s.a))}</b> ${s.back ? 'sends it back to' : 'hands it to'} <b>${h(name(s.b))}</b>.`;
-    return `${verb} ${h(s.note)}`;
+    const stage = h(stageOf(s.step.step));
+    return [s.kind === 'again' ? `<b>${stage}</b> again` : `${s.back ? '<b>Sent back</b> to' : 'To'} <b>${stage}</b>`, s.note];
   }
 
   function paint() {
@@ -191,8 +197,13 @@ export function createReplay({ root, app, sample = false }) {
       const ease = f.p < 0.5 ? 2 * f.p * f.p : 1 - (2 - 2 * f.p) ** 2 / 2, p = e.getPointAtLength(e.getTotalLength() * ease);
       dot.setAttribute('transform', `translate(${p.x} ${p.y})`);
     }
-    const text = say(f);
-    if ($('#rp-now').dataset.text !== text) { $('#rp-now').dataset.text = text; $('#rp-now').innerHTML = text; }
+    const [text, why] = say(f), key = text + why;
+    if ($('#rp-now').dataset.key !== key) {
+      $('#rp-now').dataset.key = key;
+      $('#rp-now').innerHTML = `${text}${why ? ` <span class="rp-why">${h(short(why))}</span>${short(why) === why.trim() ? '' : ' <button type="button" class="link" id="rp-more">Why?</button>'}` : ''}`;
+      note = why;
+      $('#rp-note').hidden = true;
+    }
     $('#rp-clock').textContent = `${day(f.real)}, ${clock(f.real)}`;
     $('#rp-seek').value = Math.round((t / line.length) * 1000);
     $('#rp-seek').setAttribute('aria-valuetext', $('#rp-now').textContent);
@@ -277,6 +288,7 @@ export function createReplay({ root, app, sample = false }) {
   };
   root.addEventListener('click', e => {
     const jump = e.target.closest('[data-jump]'), fast = e.target.closest('[data-speed]');
+    if (e.target.closest('#rp-more')) { play(false); $('#rp-note').textContent = note; $('#rp-note').hidden = !$('#rp-note').hidden; }
     if (jump) { seek(Number(jump.dataset.jump)); play(true); }
     if (fast) { speed = Number(fast.dataset.speed); for (const b of root.querySelectorAll('[data-speed]')) b.setAttribute('aria-pressed', String(b === fast)); }
   });
@@ -285,7 +297,7 @@ export function createReplay({ root, app, sample = false }) {
     if (root.hidden) return;
     e.stopImmediatePropagation();
     if (e.key === 'Escape') { e.preventDefault(); close(); }
-    else if (e.key === ' ' && !e.target.closest?.('button, select')) { e.preventDefault(); play(!playing); }
+    else if (e.key === ' ' && !e.target.closest?.('button, select, summary')) { e.preventDefault(); play(!playing); }
   }, true);
   addEventListener('resize', () => { if (!root.hidden && line) { drawStage(); paint(); } });
   return { open, close };

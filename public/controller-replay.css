@@ -16,8 +16,8 @@
 .rp-edge.active { stroke: var(--info); stroke-width: 3; }
 .rp-ar-off { fill: #334155; } .rp-ar-on { fill: var(--info); }
 .rp-circle { fill: #111722; stroke: #475569; stroke-width: 2.5; transition: stroke .3s, fill .3s; }
-.rp-initials { fill: var(--text-2); font: 700 15px var(--mono); text-anchor: middle; }
-.rp-name { fill: var(--text); font-size: 14px; font-weight: 650; }
+.rp-initials { fill: var(--text); font: 700 16px var(--font); text-anchor: middle; }
+.rp-name { fill: var(--text-2); font-size: 13px; }
 .rp-state { fill: var(--text-2); font: 12px var(--mono); }
 .rp-ring { fill: none; stroke: var(--info); stroke-width: 4; stroke-linecap: round; opacity: 0; }
 .rp-glow { fill: var(--info); opacity: 0; }
@@ -29,7 +29,12 @@
 @keyframes rp-breathe { 50% { opacity: .3; } }
 .rp-dot { visibility: hidden; } .rp-dot.show { visibility: visible; }
 .rp-dot-halo { fill: var(--info); opacity: .3; } .rp-dot-core { fill: #fff; }
-.rp-now { flex: none; height: 63px; margin: 0; overflow: auto; font-size: 14px; line-height: 1.5; color: var(--text-2); overflow-wrap: anywhere; }
+.rp-now { flex: none; min-height: 28px; margin: 0; font-size: 17px; line-height: 28px; color: var(--text-2); }
+.rp-why { margin-left: 8px; font-size: 13px; }
+.rp-note { flex: none; max-height: 220px; margin: 0; padding: 12px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elev); color: var(--text-2); font: 12.5px/1.5 var(--font); white-space: pre-wrap; overflow-wrap: anywhere; }
+.rp-note[hidden] { display: none; }
+.rp-list { flex: none; }
+.rp-list summary { padding: 4px 0 8px; color: var(--text-2); font-size: 12.5px; cursor: pointer; }
 .rp-now b { color: var(--text); }
 .rp-bar svg { display: block; width: 100%; height: 8px; }
 .rp-bar input { display: block; width: 100%; margin: 4px 0 0; accent-color: var(--accent); }
