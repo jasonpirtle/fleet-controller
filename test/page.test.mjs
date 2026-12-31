@@ -65,7 +65,7 @@ test('a card and a node show working, blocked, or both, in words and in signs', 
     }
   }
   press('1');
-  assert.match(get('tally').textContent, /^6 working/);
+  assert.match(get('tally').textContent, /^7 working/);
   for (const [workspace, ticket] of [['sample-api', 'tkt_sample1'], ['sample-web', 'tkt_sample5']]) {
     const id = `seat:${workspace}:${ticket}`;
     assert.ok(card(id).includes(`Project:</span> ${workspace}`));
