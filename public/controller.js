@@ -1,15 +1,18 @@
 import { SOURCES, connectionText, h, load } from './controller-api.js';
 import * as A from './controller-actions.js';
 import { ask } from './controller-dialog.js';
-import { COLUMNS, HEALTH, HUMAN, HUMAN_NAME, SIZE, active, ago, compact, curve, layout, lines, moves, needs, stations } from './controller-map.js';
+import { COLUMNS, HEALTH, HUMAN, HUMAN_NAME, SIZE, active, ago, compact, curve, fixHint, incidents, layout, lines, moves, needs, parseInboxItem, stations, until } from './controller-map.js';
 
 const $ = id => document.getElementById(id);
 const SAMPLE = new URLSearchParams(location.search).has('sample');
+const DAY_MS = 24 * 3600_000;
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const VIEWS = ['board', 'topology', 'activity'];
 const initials = name => (name.split(/[-_. ]+/).filter(Boolean).map(w => w[0]).join('').slice(0, 2) || '?').toUpperCase().padEnd(2, name[1]?.toUpperCase() || '');
 const COLORS = { pm: '#7c3aed', be: '#0369a1', pe: '#0369a1', sr: '#4338ca', fe: '#b45309', devops: '#0e7490', pt: '#15803d', qa: '#15803d', po: '#be185d' };
 const colorOf = role => COLORS[role] || '#475569';
+const shortDir = dir => (dir ? String(dir).split(/[\\/]/).filter(Boolean).pop() || '' : '');
+const validAt = t => (typeof t === 'number' && Number.isFinite(t) && t > 0 && Math.abs(t) <= 8.64e15 ? t : null);
 
 /** What each button is called, its key, and its group in the dock. `DO` below says what it does. */
 const ACTIONS = [
@@ -27,17 +30,23 @@ const pictures = new Map();
 function picture(url) {
   if (url && !pictures.has(url)) {
     pictures.set(url, false);
-    const img = new Image();
-    img.onload = () => { pictures.set(url, true); if (view) draw(); };
-    img.src = url;
+    if (typeof Image === 'function') {
+      const img = new Image();
+      img.onload = () => { pictures.set(url, true); if (view) draw(); };
+      img.onerror = () => { pictures.set(url, false); };
+      img.src = url;
+    }
   }
   return pictures.get(url) || false;
 }
 
-/** Per agent: its last reply, and the light on each of its buttons. */
+/** Per agent: its last reply, the light on each of its buttons, live SSE trace, and cached session checks. */
 const answers = new Map(), lights = new Map(), did = [];
 const dismissed = new Set(JSON.parse(localStorage.getItem('dismissed') || '[]'));
-let data = {}, errors = [], selected = null, view = null, seen = null;
+const liveActivity = {}, liveTrace = {}, liveSessionErrors = {}, liveSessionDetails = {}, queuedCounts = {}, queuedItems = {};
+const toolNames = new Map(), checkedMsgs = new Map(), checkedInboxes = new Map();
+let data = {}, errors = [], selected = null, view = null, seen = null, sseSource = null, sseHead = 0, drawTimer = null;
+let controllerMeta = { readOnly: false };
 let page = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'board';
 const filter = { show: 'active', topo: 'all', act: 'all' };
 
@@ -56,16 +65,17 @@ function put(el, html) {
   if (key) (document.getElementById(key) || el.querySelector(`[data-focus="${CSS.escape(key)}"]`))?.focus({ preventScroll: true });
 }
 
-const used = s => Math.round((s.tokens || 0) / (s.limit || 1) * 100);
+const used = s => (s.tokensKnown === false || s.tokens === null || s.tokens === undefined ? null : Math.round(s.tokens / (s.limit || 1) * 100));
 /** The one thing wrong with an agent, or null. */
 function condition(s) {
   if (['failed', 'down'].includes(s.state)) return { text: HEALTH[s.state], tone: 'crit' };
   if (['stuck', 'blocked'].includes(s.state)) return { text: HEALTH[s.state], tone: 'warn' };
-  return used(s) >= 100 ? { text: 'Context full', tone: 'crit' } : null;
+  const pct = used(s);
+  return pct !== null && pct >= 100 ? { text: 'Context full', tone: 'crit' } : null;
 }
 const running = s => (s.working ? 'Working' : s.state === 'benched' ? 'Benched' : 'Idle');
 /** An agent's state in words, for screen readers: "Working, Blocked" when it is both. */
-const spoken = s => [s.working && 'Working', condition(s)?.text].filter(Boolean).join(', ') || running(s);
+const spoken = s => [s.working && 'Working', condition(s)?.text, s.issue?.text].filter(Boolean).join(', ') || running(s);
 /** The stop sign of a blocked agent, 14 by 14. */
 const STOP_SIGN = '<path class="stop-sign" d="M4.1 0h5.8L14 4.1v5.8L9.9 14H4.1L0 9.9V4.1z"/><path class="stop-bar" d="M3 5.6h8v2.8H3z"/>';
 const pills = s => {
@@ -73,7 +83,9 @@ const pills = s => {
   const mark = s.blocked ? `<svg class="stop-icon" viewBox="0 0 14 14" aria-hidden="true">${STOP_SIGN}</svg>` : `<span class="dot ${c?.tone}"></span>`;
   return `<span class="pill ${s.working ? 'info' : 'neutral'}">${running(s)}</span>${c ? `<span class="pill ${c.tone}">${mark}${c.text}</span>` : s.state === 'benched' ? '' : '<span class="pill ok">Healthy</span>'}`;
 };
-const bar = pct => `<div class="bar-track"><div class="bar-fill" data-width="${Math.min(pct * 0.88, 100)}" data-color="${pct >= 100 ? '#ef4444' : pct >= 80 ? '#f59e0b' : '#6366f1'}"></div><div class="bar-cap" title="The limit"></div></div>`;
+const bar = pct => (pct === null
+  ? '<div class="bar-track unknown" title="Context token count not yet known"><div class="bar-cap" title="The limit"></div></div>'
+  : `<div class="bar-track"><div class="bar-fill" data-width="${Math.min(pct * 0.88, 100)}" data-color="${pct >= 100 ? '#ef4444' : pct >= 80 ? '#f59e0b' : '#6366f1'}"></div><div class="bar-cap" title="The limit"></div></div>`);
 const face = (s, cls) => (picture(s.avatar) ? `<div class="${cls}" data-picture="${h(s.avatar)}"></div>` : `<div class="${cls}" data-color="${colorOf(s.role)}" aria-hidden="true">${h(initials(s.name))}</div>`);
 const nameOf = id => (id === HUMAN ? HUMAN_NAME : id);
 const jobFor = id => (id === HUMAN ? null : agentNow(id)?.job ?? null);
@@ -94,13 +106,50 @@ const kindOf = m => (m.kind === 'ticket' ? 'ticket' : 'msg');
 const modelOf = s => s.model.split('/').pop();
 const chips = (name, options) => options.map(([id, label]) => `<button type="button" class="chip${filter[name] === id ? ' active' : ''}" id="${name}-${id}" data-filter="${name}" data-value="${id}" aria-pressed="${filter[name] === id}">${label}</button>`).join('');
 
-/** What needs a person, then agents in trouble that are not already in that list. */
-function queue() {
-  const wait = needs(data).filter(n => !dismissed.has(n.id));
-  const listed = new Set(wait.filter(n => n.kind === 'Blocked').map(n => n.agent));
+/** Build effective data snapshot combining polled data with live SSE & message telemetry. */
+function effectiveData() {
+  return {
+    ...data,
+    liveActivity: { ...liveActivity, ...(data.liveActivity || {}) },
+    sessionErrors: { ...liveSessionErrors, ...(data.sessionErrors || {}) },
+    sessionDetails: { ...liveSessionDetails, ...(data.sessionDetails || {}) },
+    queuedCounts: { ...queuedCounts, ...(data.queuedCounts || {}) },
+  };
+}
+
+function sortNewestFirst(list) {
+  return [...list].sort((a, b) => {
+    const ta = validAt(a.at), tb = validAt(b.at);
+    if (ta !== null && tb !== null) return tb - ta;
+    return 0;
+  });
+}
+
+/** What needs a person, then agents in trouble, moving old or overflow messages to Inbox history. */
+function queue(d, now) {
+  const wait = needs(d).filter(n => !dismissed.has(n.id));
+  const urgentWait = wait.filter(n => n.kind !== 'Inbox' && n.kind !== 'Alert' && (n.kind === 'Approval' || n.kind === 'Blocked' || validAt(n.at) === null || now - n.at <= 2 * DAY_MS));
+  const inboxWait = sortNewestFirst(wait.filter(n => n.kind === 'Inbox' || n.kind === 'Alert'));
+  const isOld = n => { const t = validAt(n.at); return t !== null && now - t > DAY_MS; };
+  const recentInbox = inboxWait.filter(n => !isOld(n));
+  const oldInbox = inboxWait.filter(isOld);
+  let shownInbox = recentInbox;
+  if (recentInbox.length > 6) {
+    const alerts = recentInbox.filter(n => n.kind === 'Alert').slice(0, 2);
+    const mails = recentInbox.filter(n => n.kind === 'Inbox').slice(0, 4 - alerts.length);
+    const keep = new Set([...alerts, ...mails]);
+    shownInbox = recentInbox.filter(n => keep.has(n));
+  }
+  const hiddenInbox = inboxWait.filter(n => !shownInbox.includes(n));
+  const shownWait = [...urgentWait, ...shownInbox];
+  const listed = new Set(shownWait.filter(n => n.kind === 'Blocked').map(n => n.agent));
   const trouble = view.all.filter(s => condition(s) && !listed.has(s.id)).sort((a, b) => (condition(a).tone === 'crit' ? 0 : 1) - (condition(b).tone === 'crit' ? 0 : 1));
-  return [
-    ...wait.map(n => {
+  const escalated = (d.handshakes || [])
+    .filter(m => m.state === 'escalated' && !dismissed.has(m.msg_id) && now - (typeof m.created_at === 'number' ? m.created_at : Date.parse(m.created_at) || 0) < DAY_MS)
+    .filter(m => m.detail && m.detail !== 'admitted')
+    .slice(0, 4);
+  const items = [
+    ...shownWait.map(n => {
       const isMail = n.kind === 'Inbox' || n.kind === 'Alert';
       const subject = n.kind === 'Alert' ? n.aboutAgent : (isMail ? null : n.agent);
       return {
@@ -115,17 +164,31 @@ function queue() {
         reason: n.text,
       };
     }),
-    ...trouble.map(s => ({
-      agent: s.id,
-      at: 0,
-      tone: condition(s).tone,
-      who: s.name,
-      whoJob: s.job,
-      subject: null,
-      subjectJob: null,
-      reason: condition(s).text === 'Context full' ? `${used(s)}% context` : condition(s).text,
+    ...trouble.map(s => {
+      const pct = used(s);
+      return {
+        agent: s.id,
+        at: s.issue?.at || 0,
+        tone: condition(s).tone,
+        who: s.name,
+        whoJob: s.job,
+        subject: null,
+        subjectJob: null,
+        reason: s.issue?.text || (condition(s).text === 'Context full' ? `${pct}% context` : condition(s).text),
+      };
+    }),
+    ...escalated.map(m => ({
+      agent: m.recipient,
+      at: typeof m.created_at === 'number' ? m.created_at : Date.parse(m.created_at) || 0,
+      tone: 'warn',
+      who: 'Escalated',
+      whoJob: null,
+      subject: m.recipient,
+      subjectJob: jobFor(m.recipient),
+      reason: m.detail,
     })),
   ];
+  return { items, hiddenInbox, oldCount: oldInbox.length, totalInbox: inboxWait.length };
 }
 
 function isoTime(at) {
@@ -134,25 +197,60 @@ function isoTime(at) {
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
-function drawTriage(now) {
-  const list = queue();
+function drawTriage(d, now) {
+  const { items: list, hiddenInbox, oldCount, totalInbox } = queue(d, now);
   const heading = `Needs ${HUMAN_NAME}`;
   $('triage').setAttribute('aria-label', heading);
   document.title = list.length ? `(${list.length}) Fleet Controller` : 'Fleet Controller';
+  const histTip = oldCount ? `View all ${totalInbox} inbox messages (${oldCount} older than 24h)` : `View all ${totalInbox} inbox messages`;
+  const drawerBtn = hiddenInbox.length
+    ? `<button type="button" class="triage-chip neutral" id="open-inbox-history" title="${h(histTip)}"><span class="triage-who">Inbox history</span><span class="count-pill">${totalInbox}</span></button>`
+    : '';
   put($('triage'), `<h2 class="triage-label">${h(heading)} <span class="count-pill">${list.length}</span></h2>${list.map(c => {
     const iso = c.at ? isoTime(c.at) : null;
     const tip = c.subject ? `${labelOf(c.subject)}: ${c.reason}` : c.reason;
     return `<button type="button" class="triage-chip ${c.tone}${!c.need && c.agent === selected ? ' selected' : ''}" data-focus="chip-${h(c.need || c.agent)}" ${c.need ? `data-need="${h(c.need)}"` : `data-agent="${h(c.agent)}"`} title="${h(tip)}"><span class="dot ${c.tone}"></span><span class="triage-who">${h(c.who)}</span>${c.whoJob ? ` <span class="triage-job">${h(c.whoJob)}</span>` : ''}${c.subject ? `<span class="triage-subject"><span class="triage-agent">${h(c.subject)}</span>${c.subjectJob ? ` <span class="triage-job">${h(c.subjectJob)}</span>` : ''}</span>` : ''}${iso ? `<time class="triage-time" datetime="${h(iso)}">${h(ago(c.at, now))}</time>` : ''}<span class="reason">${h(c.reason)}</span></button>`;
-  }).join('') || '<span class="triage-none">Nothing is waiting for you.</span>'}<span class="triage-hint">Step through agents with <kbd>J</kbd> <kbd>K</kbd></span>`);
+  }).join('') || '<span class="triage-none">Nothing is waiting for you.</span>'}${drawerBtn}<span class="triage-hint">Step through agents with <kbd>J</kbd> <kbd>K</kbd></span>`);
+}
+
+function drawQuotaStrip(d) {
+  const el = $('quota-strip');
+  if (!el) return;
+  const lims = d.limits || [], warns = d.limitsWarnings || [], errs = d.limitsErrors || [];
+  if (!lims.length && !errs.length) { el.hidden = true; return; }
+  el.hidden = false;
+  const openai = lims.find(x => x.provider === 'openai' && x.window === '5h');
+  const gem = lims.find(x => x.provider === 'antigravity' && x.group === 'Gemini Models' && x.window === '5h');
+  const claudeGrp = lims.find(x => x.provider === 'antigravity' && x.group && x.group !== 'Gemini Models' && x.window === '5h' && x.used_percent >= 80);
+  const deep = lims.find(x => x.provider === 'deepseek' && x.window === 'balance');
+  const parts = [
+    openai ? `<span class="q-item${openai.used_percent >= 80 ? ' warn' : ''}">OpenAI ${h(openai.used_percent)}%</span>` : '',
+    gem ? `<span class="q-item${gem.used_percent >= 80 ? ' warn' : ''}">Gemini ${h(gem.used_percent)}%</span>` : '',
+    claudeGrp ? `<span class="q-item warn">${h(claudeGrp.group)} ${h(claudeGrp.used_percent)}%</span>` : '',
+    deep && deep.balance != null ? `<span class="q-item">DeepSeek $${h(Number(deep.balance).toFixed(2))}</span>` : '',
+    errs.length ? `<span class="q-item crit">${h(errs[0].provider)} limits err</span>` : '',
+  ].filter(Boolean);
+  el.innerHTML = parts.join('<span class="q-sep" aria-hidden="true">·</span>') || `${warns.length} quota alerts`;
 }
 
 function card(s, near, now) {
   const pct = used(s), last = view.list.find(m => m.to === s.id), out = view.list.find(m => m.from === s.id), c = condition(s);
-  return `<article class="card${s.id === selected ? ' selected' : ''}${near.has(s.id) || c || s.working ? '' : ' dim'}${c?.tone === 'crit' ? ' is-crit' : ''}${s.working ? ' is-working' : ''}${s.blocked ? ' is-blocked' : ''}" role="button" tabindex="0" data-agent="${h(s.id)}" data-focus="card-${h(s.id)}" aria-pressed="${s.id === selected}" aria-label="${h([s.name, s.job, spoken(s), `${pct}% of context used`].filter(Boolean).join(', '))}">
+  const actAge = s.activityAt || s.lastAt;
+  const extraBadges = [
+    s.activeCount > 1 ? `<span class="pill info mono">${s.activeCount} active</span>` : '',
+    s.queuedCount > 0 ? `<span class="pill warn mono">${s.queuedCount} queued</span>` : '',
+  ].filter(Boolean).join('');
+  const body = s.issue
+    ? `<p class="card-issue"><span class="issue-tag">Error</span> ${h(s.issue.text)}</p>`
+    : s.working && s.nowDoing
+      ? `<p class="card-now"><span class="now-tag">${h(shortDir(s.nowDoing.cwd) || 'Now')}</span> ${h(s.nowDoing.label)}${s.nowDoing.at ? ` · ${h(ago(s.nowDoing.at, now))}` : ''}</p>`
+      : `<p class="card-snippet">${h(last ? last.text : 'No hand-offs yet.')}</p>`;
+  const ctxText = pct === null ? 'unknown' : `${pct}%${pct >= 100 ? ' · over limit' : ''}`;
+  return `<article class="card${s.id === selected ? ' selected' : ''}${near.has(s.id) || c || s.working ? '' : ' dim'}${c?.tone === 'crit' ? ' is-crit' : ''}${s.working ? ' is-working' : ''}${s.blocked ? ' is-blocked' : ''}" role="button" tabindex="0" data-agent="${h(s.id)}" data-focus="card-${h(s.id)}" aria-pressed="${s.id === selected}" aria-label="${h([s.name, s.job, spoken(s), pct === null ? 'context unknown' : `${pct}% of context used`].filter(Boolean).join(', '))}">
     <div class="card-top"><div class="card-id">${face(s, 'avatar')}<div><div class="card-name-row"><span class="card-name" title="${h(s.name)}">${h(s.name)}</span>${s.job ? ` <span class="agent-job" title="${h(s.job)}">${h(s.job)}</span>` : ''}</div><div class="card-role">${h(modelOf(s))}</div></div></div></div>
-    <div class="card-badges">${pills(s)}<span class="age">${s.lastAt ? h(ago(s.lastAt, now)) : ''}</span>${s.ticket ? `<span class="pill neutral mono" title="${h(s.ticket)}">${h(s.ticket.slice(0, 16))}${s.ticket.length > 16 ? '…' : ''}</span>` : ''}</div>
-    <p class="card-snippet">${h(last ? last.text : 'No hand-offs yet.')}</p>
-    <div class="mini-ctx"><div class="mini-ctx-meta${pct >= 100 ? ' crit' : ''}"><span>Context</span><span>${pct}%${pct >= 100 ? ' · over limit' : ''}</span></div>${bar(pct)}</div>
+    <div class="card-badges">${pills(s)}${extraBadges}<span class="age">${actAge ? h(ago(actAge, now)) : ''}</span>${s.ticket ? `<span class="pill neutral mono" title="${h(s.ticket)}">${h(s.ticket.slice(0, 16))}${s.ticket.length > 16 ? '…' : ''}</span>` : ''}</div>
+    ${body}
+    <div class="mini-ctx"><div class="mini-ctx-meta${pct !== null && pct >= 100 ? ' crit' : ''}"><span>Context</span><span>${ctxText}</span></div>${bar(pct)}</div>
     <div class="card-links"><span title="${last ? h(labelOf(last.from)) : ''}">${last ? `← ${partyInline(last.from)}` : ''}</span><span title="${out ? h(labelOf(out.to)) : ''}">${out ? `→ ${partyInline(out.to)}` : ''}</span></div></article>`;
 }
 
@@ -188,11 +286,13 @@ function drawTopology() {
       const job = !you && n.job ? (n.job.length > 22 ? `${n.job.slice(0, 21)}…` : n.job) : null;
       const box = (kind, gap) => `<rect class="${kind}" x="${x - gap}" y="${y - gap}" width="${SIZE.w + gap * 2}" height="${SIZE.h + gap * 2}" rx="${11 + gap}"/>`;
       // Working with something wrong takes two lines: both words and the percentage do not fit on one.
-      const says = you ? ['Requests, answers'] : [...(n.working && c ? ['Working'] : []), `${c?.text || running(n)} · ${used(n)}%`];
+      const ctxLbl = n.tokensKnown === false || n.tokens === null ? 'unknown' : `${used(n)}%`;
+      const says = you ? ['Requests, answers'] : [...(n.working && c ? ['Working'] : []), `${c?.text || running(n)} · ${ctxLbl}`];
       const top = job ? (says.length > 1 ? n.y - 18 : n.y - 14) : (says.length > 1 ? n.y - 13 : n.y - 6);
       const jobY = says.length > 1 ? n.y - 2 : n.y + 3;
       const subY = i => (job ? (says.length > 1 ? n.y + 14 + i * 14 : n.y + 21) : (says.length > 1 ? n.y + 5 + i * 15 : n.y + 15));
-      return `<g class="${cls}" ${you ? '' : `role="button" tabindex="0" data-agent="${h(n.id)}" data-focus="node-${h(n.id)}"`} aria-label="${h(you ? n.name : [n.name, n.job, spoken(n)].filter(Boolean).join(', '))}"><title>${h(you ? n.name : `${labelOf(n.id)} — ${spoken(n)}, ${used(n)}%`)}</title>${box('t-box', 0)}${n.id === selected ? box('t-ring', 4.5) : ''}${you ? '' : box('t-focus', 9)}
+      const tipDetail = n.issue?.text || n.nowDoing?.label || `${spoken(n)}, ${ctxLbl}`;
+      return `<g class="${cls}" ${you ? '' : `role="button" tabindex="0" data-agent="${h(n.id)}" data-focus="node-${h(n.id)}"`} aria-label="${h(you ? n.name : [n.name, n.job, spoken(n)].filter(Boolean).join(', '))}"><title>${h(you ? n.name : `${labelOf(n.id)} — ${tipDetail}`)}</title>${box('t-box', 0)}${n.id === selected ? box('t-ring', 4.5) : ''}${you ? '' : box('t-focus', 9)}
         ${n.blocked ? `<rect class="t-bar" x="${x + 3}" y="${y + 9}" width="4.5" height="${SIZE.h - 18}" rx="2"/><g transform="translate(${x + 10} ${top - 12})">${STOP_SIGN}</g>`
           : `<circle cx="${x + 16}" cy="${top - 5}" r="4" fill="${you ? '#eef1f6' : c ? (c.tone === 'crit' ? '#ef4444' : '#f59e0b') : n.working ? '#38bdf8' : '#22c55e'}"/>`}
         <text class="t-name" x="${x + 27}" y="${top}">${h(name)}</text>${job ? `<text class="t-job" x="${x + 14}" y="${jobY}">${h(job)}</text>` : ''}${says.map((t, i) => `<text class="t-sub" x="${x + 14}" y="${subY(i)}">${h(t)}</text>`).join('')}</g>`;
@@ -200,13 +300,30 @@ function drawTopology() {
 }
 
 const clock = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-function drawActivity(now) {
-  const rows = [
+function drawActivity(d, now) {
+  const inc = incidents(d, now);
+  const incAgents = new Set(inc.filter(x => x.agent).map(x => x.agent));
+  const condRows = view.all.filter(s => condition(s) && !incAgents.has(s.id)).map(s => ({
+    at: s.activityAt || s.lastAt || now,
+    kind: 'alert',
+    subject: s.id,
+    routeText: labelOf(s.id),
+    text: condition(s).text === 'Context full' ? `Context is ${used(s)}% of its limit. Clear it before its next task.` : HEALTH[s.state],
+    agent: s.id,
+  }));
+  const allRows = [
+    ...inc.map(x => ({ ...x, kind: 'problem', routeText: x.from && x.to ? `${labelOf(x.from)} → ${labelOf(x.to)}` : (x.agent ? labelOf(x.agent) : x.routeText) })),
     ...view.list.map(m => ({ at: m.at, kind: kindOf(m), from: m.from, to: m.to, routeText: `${labelOf(m.from)} → ${labelOf(m.to)}`, text: m.text, agent: m.to === HUMAN ? m.from : m.to })),
-    ...view.all.filter(condition).map(s => ({ at: s.lastAt || now, kind: 'alert', subject: s.id, routeText: labelOf(s.id), text: condition(s).text === 'Context full' ? `Context is ${used(s)}% of its limit. Clear it before its next task.` : HEALTH[s.state], agent: s.id })),
-    ...did.map(d => ({ at: d.at, kind: 'you', isHuman: true, routeText: HUMAN_NAME, text: `${d.what}: ${d.result}`, agent: d.agent, bad: !d.ok })),
-  ].filter(r => filter.act === 'all' || r.kind === filter.act).sort((a, b) => b.at - a.at).slice(0, 200);
-  put($('act-chips'), chips('act', [['all', 'All'], ['ticket', 'Tickets'], ['msg', 'Messages'], ['alert', 'Alerts'], ['you', `${h(HUMAN_NAME)} did`]]));
+    ...condRows,
+    ...did.map(x => ({ at: x.at, kind: 'you', isHuman: true, routeText: HUMAN_NAME, text: `${x.what}: ${x.result}`, agent: x.agent, bad: !x.ok })),
+  ].sort((a, b) => b.at - a.at);
+  const probCount = allRows.filter(r => r.kind === 'problem' || r.kind === 'alert').length;
+  const rows = allRows.filter(r => {
+    if (filter.act === 'all') return true;
+    if (filter.act === 'problem') return r.kind === 'problem' || r.kind === 'alert';
+    return r.kind === filter.act;
+  }).slice(0, 200);
+  put($('act-chips'), chips('act', [['all', 'All'], ['problem', `Problems (${probCount})`], ['ticket', 'Tickets'], ['msg', 'Messages'], ['alert', 'Alerts'], ['you', `${h(HUMAN_NAME)} did`]]));
   $('act-count').textContent = `${rows.length} ${rows.length === 1 ? 'event' : 'events'}`;
   const word = { ticket: ['info', 'ticket'], msg: ['neutral', 'message'], alert: ['crit', 'alert'], you: ['ok', h(HUMAN_NAME)] };
   put($('activity'), rows.map((r, i) => {
@@ -216,22 +333,55 @@ function drawActivity(now) {
       : '<span class="act-time"></span>';
     const route = r.isHuman
       ? `<span class="party"><span class="party-name">${h(HUMAN_NAME)}</span></span>`
-      : r.subject ? partyHtml(r.subject) : `${partyHtml(r.from)} <span class="route-arrow" aria-hidden="true">→</span> ${partyHtml(r.to)}`;
-    return `<div class="act-row" role="button" tabindex="0" data-agent="${h(r.agent || '')}" data-focus="row-${i}">${time}<span><span class="pill ${r.bad ? 'crit' : word[r.kind][0]}">${word[r.kind][1]}</span></span><span class="act-route" title="${h(r.routeText)}">${route}</span><span class="act-msg" title="${h(r.text)}">${h(r.text)}</span></div>`;
+      : r.from && r.to
+        ? `${partyHtml(r.from)} <span class="route-arrow" aria-hidden="true">→</span> ${partyHtml(r.to)}`
+        : r.agent ? partyHtml(r.agent)
+        : r.subject ? partyHtml(r.subject)
+        : `<span class="party"><span class="party-name">${h(r.routeText)}</span></span>`;
+    const badgeCls = r.bad || r.kind === 'problem' ? (r.badge === 'quota warn' || r.badge === 'escalated' ? 'warn' : 'crit') : word[r.kind][0];
+    const badgeTxt = r.kind === 'problem' ? h(r.badge || 'problem') : word[r.kind][1];
+    return `<div class="act-row" role="button" tabindex="0" data-agent="${h(r.agent || '')}" data-focus="row-${i}">${time}<span><span class="pill ${badgeCls}">${badgeTxt}</span></span><span class="act-route" title="${h(r.routeText)}">${route}</span><span class="act-msg" title="${h(r.detail || r.text)}">${r.ticket ? `<span class="pill neutral mono">${h(r.ticket)}</span> ` : ''}${h(r.text)}</span></div>`;
   }).join('') || '<p class="act-row">Nothing yet.</p>');
 }
 
-function drawInspector(now) {
+function drawInspector(d, now) {
   const s = agentNow(selected);
   if (!s) { put($('insp-head'), '<h2 class="insp-name">No agent selected</h2><p class="insp-sub">Pick one to control it.</p>'); put($('insp-feed'), ''); put($('dock'), ''); return; }
-  const pct = used(s), full = pct >= 100, said = answers.get(s.id), list = view.list.filter(m => m.from === s.id || m.to === s.id).slice(0, 8);
-  put($('insp-head'), `<div class="insp-title-row"><div class="insp-identity">${face(s, 'insp-avatar')}<div><div class="insp-title-line"><h2 class="insp-name">${h(s.name)}</h2>${s.job ? ` <span class="agent-job">${h(s.job)}</span>` : ''}</div><div class="insp-sub">${h(modelOf(s))} · ${h(ago(s.lastAt, now))}</div></div></div></div>
-    <div class="card-badges">${pills(s)}<span class="pill neutral">${COLUMNS.find(c => c.id === s.column).name}</span></div>
-    <div class="kpi-grid"><div class="kpi"><span class="kpi-label">Context used</span><span class="kpi-val${full ? ' crit' : pct >= 80 ? ' warn' : ''}">${pct}%</span>${bar(pct)}<span class="kpi-foot">${full ? `<strong>${pct - 100}% over the limit</strong>` : `of ${compact(s.limit)} tokens`}</span></div>
+  const pct = used(s), full = pct !== null && pct >= 100, said = answers.get(s.id), list = view.list.filter(m => m.from === s.id || m.to === s.id).slice(0, 8);
+  const trace = [...(d.liveTrace?.[s.id] || liveTrace[s.id] || (s.session ? liveTrace[s.session] : null) || [])].slice(0, 15);
+  const qItems = queuedItems[s.id] || [];
+  const hint = fixHint(s.issue?.text || (full ? 'Context full' : ''), s);
+  const issueJob = s.issue?.ticket
+    ? `Job: ${s.issue.ticket}${s.issue.ticketText ? ` — ${s.issue.ticketText}` : ''}`
+    : (s.issue?.sessionId ? `Session: ${s.issue.sessionId}` : '');
+  const errorBox = s.issue || full ? `<div class="insp-error ${s.issue ? 'crit' : 'warn'}" role="status">
+    <div class="insp-error-head"><span>${h(s.issue?.text || `${pct}% context used`)}</span>${s.issue?.at ? `<span class="age" title="${h(clock(s.issue.at))}">${h(ago(s.issue.at, now))}</span>` : ''}</div>
+    ${issueJob ? `<div class="insp-error-job">${h(issueJob)}</div>` : ''}
+    ${s.issue?.raw && s.issue.raw !== s.issue.text ? `<details class="raw-err"><summary>Details (${h(s.issue.source)})</summary><pre class="raw-err-pre">${h(s.issue.raw)}</pre></details>` : ''}
+    ${hint ? `<div class="fix-row"><button type="button" class="key fix-btn" data-do="${h(hint.action)}">${h(hint.label)}</button><span class="fix-why">${h(hint.why)}</span></div>` : ''}
+  </div>` : '';
+  const nowBox = s.working || s.activeCount > 1 || s.queuedCount > 0 ? `<div class="insp-now">
+    ${s.working && s.nowDoing ? `<div class="insp-now-line"><span class="pill info">Now doing</span><span>${h(s.nowDoing.label)}</span><span class="age">${s.nowDoing.at ? h(ago(s.nowDoing.at, now)) : ''}</span></div>` : ''}
+    <div class="insp-meta-row">
+      ${s.cwd ? `<span class="mono">${h(shortDir(s.cwd))}</span>` : ''}
+      ${s.activeCount > 1 ? `<span>${s.activeCount} active sessions</span>` : ''}
+      ${s.queuedCount > 0 ? `<span>${s.queuedCount} queued in inbox</span>` : ''}
+    </div>
+  </div>` : '';
+  put($('insp-head'), `<div class="insp-title-row"><div class="insp-identity">${face(s, 'insp-avatar')}<div><div class="insp-title-line"><h2 class="insp-name">${h(s.name)}</h2>${s.job ? ` <span class="agent-job">${h(s.job)}</span>` : ''}</div><div class="insp-sub">${h(modelOf(s))} · ${h(ago(s.activityAt || s.lastAt, now))}</div></div></div></div>
+    <div class="card-badges">${pills(s)}<span class="pill neutral">${COLUMNS.find(c => c.id === s.column).name}</span>${s.lane ? `<span class="pill neutral mono">${h(s.lane)}</span>` : ''}</div>
+    ${errorBox}${nowBox}
+    <div class="kpi-grid"><div class="kpi"><span class="kpi-label">Context used</span><span class="kpi-val${full ? ' crit' : pct !== null && pct >= 80 ? ' warn' : ''}">${pct === null ? 'unknown' : `${pct}%`}</span>${bar(pct)}<span class="kpi-foot">${pct === null ? 'session tokens not reported' : full ? `<strong>${pct - 100}% over the limit</strong>` : `of ${compact(s.limit)} tokens`}</span></div>
       <div class="kpi"><span class="kpi-label">New tokens today</span><span class="kpi-val">${s.today === null ? '–' : compact(s.today)}</span><span class="kpi-foot">${s.today === null ? 'not known' : 'from Token Ledger'}</span></div></div>`);
+
+  const traceHtml = trace.length ? `<details class="insp-disclosure" open><summary>Live trace (${trace.length})</summary><div class="trace-list">${trace.map(t => `<div class="trace-row"><span class="trace-age">${h(ago(t.at, now))}</span><span class="pill ${t.tone || 'neutral'}">${h(t.badge)}</span><span class="trace-txt" title="${h(t.text)}">${h(t.text)}</span></div>`).join('')}</div></details>` : '';
+  const queuedHtml = qItems.length ? `<details class="insp-disclosure"><summary>Queued inbox (${qItems.length})</summary><div class="trace-list">${qItems.map(q => `<div class="ev-item"><div class="ev-top"><span>${h(q.from)}</span><span>${q.at ? h(ago(q.at, now)) : ''}</span></div><div class="ev-text">${h(q.text)}</div></div>`).join('')}</div></details>` : '';
+  const pastHtml = s.recentFailures?.length ? `<details class="insp-disclosure"><summary>Recent failures (${s.recentFailures.length})</summary><div class="trace-list">${s.recentFailures.map(f => `<div class="trace-row"><span class="trace-age">${f.at ? h(ago(f.at, now)) : ''}</span><span class="pill crit">${h(f.source)}</span><span class="trace-txt" title="${h(f.raw)}">${h(f.ticket ? `${f.ticket}: ${f.text}` : f.text)}</span></div>`).join('')}</div></details>` : '';
+
   put($('insp-feed'), `<div class="section-kicker"><span>Recent work</span><button type="button" class="link" id="do-read" data-do="read">Read its conversation</button></div>
     ${said ? `<div class="ev-item reply"><div class="ev-top"><span>${said.waiting ? `${h(HUMAN_NAME)} asked` : 'Latest reply'}</span><span>${clock(said.at)}</span></div><div class="ev-text" id="answer">${h(said.text)}</div></div>` : ''}
-    ${list.map(m => `<div class="ev-item"><div class="ev-top"><span>${m.from === s.id ? `→ ${partyInline(m.to)}` : `← ${partyInline(m.from)}`}</span><span>${h(ago(m.at, now))}</span></div><div class="ev-text">${h(m.text)}</div></div>`).join('') || '<p class="sub-note">No hand-offs yet.</p>'}`);
+    ${traceHtml}${queuedHtml}${pastHtml}
+    ${list.map(m => `<div class="ev-item"><div class="ev-top"><span>${m.from === s.id ? `→ ${partyInline(m.to)}` : `← ${partyInline(m.from)}`}</span><span>${h(ago(m.at, now))}</span></div><div class="ev-text">${h(m.text)}</div></div>`).join('') || (trace.length || pastHtml ? '' : '<p class="sub-note">No hand-offs yet.</p>')}`);
   put($('dock'), ['Quick ask', 'Interact', 'Lifecycle'].map(group => `<div class="action-group"><div class="section-kicker"><span>${group}</span></div><div class="action-grid${group === 'Quick ask' ? ' quad' : ''}">${ACTIONS.filter(a => a.group === group).map(a => `<button type="button" class="act-btn ${a.cls || ''}${a.id === 'clear' && full ? ' recommended' : ''}" id="do-${a.id}" data-do="${a.id}" aria-keyshortcuts="${a.k}" ${lights.has(`${s.id}:${a.id}`) ? `data-state="${lights.get(`${s.id}:${a.id}`)}"` : ''}><span>${a.id === 'bench' && !s.on ? 'Unbench' : a.label}</span><kbd>${a.k}</kbd></button>`).join('')}</div></div>`).join(''));
 }
 
@@ -242,16 +392,171 @@ addEventListener('pointercancel', () => { down = false; });
 function draw() {
   // A redraw between mouse down and mouse up would swallow the click.
   if (down) return void setTimeout(draw, 150);
-  const now = Date.now(), all = stations(data, now), list = moves(data), links = lines(list, now);
-  view = { all, list, links, shown: filter.show === 'all' ? all : active(all, links, now) };
+  const now = Date.now(), d = effectiveData(), all = stations(d, now), list = moves(d), links = lines(list, now);
+  view = { all, list, links, shown: filter.show === 'all' ? all : active(all, links, now), d };
   if (!all.some(s => s.id === selected)) selected = (view.shown.find(condition) || view.shown.find(s => s.state === 'working') || view.shown[0] || all[0])?.id ?? null;
   for (const t of document.querySelectorAll('.tab')) { t.classList.toggle('active', t.dataset.view === page); t.setAttribute('aria-pressed', t.dataset.view === page); }
   for (const v of VIEWS) $(`view-${v}`).classList.toggle('active', v === page);
-  drawTriage(now); drawInspector(now);
-  if (page === 'board') drawBoard(now); else if (page === 'topology') drawTopology(); else drawActivity(now);
+  if ($('ro-badge')) $('ro-badge').hidden = !(controllerMeta.readOnly && !SAMPLE);
+  drawQuotaStrip(d);
+  drawTriage(d, now); drawInspector(d, now);
+  if (page === 'board') drawBoard(now); else if (page === 'topology') drawTopology(); else drawActivity(d, now);
   // Only a hand-off that arrived since the last look gets a pulse; the first look is history.
   if (seen) for (const m of list) if (!seen.has(m.id)) pulse(m);
   seen = new Set(list.map(m => m.id));
+}
+
+function scheduleDraw() {
+  if (drawTimer) return;
+  drawTimer = setTimeout(() => { drawTimer = null; if (view) draw(); }, 250);
+}
+
+function agentFromSession(sid) {
+  if (!sid) return null;
+  const ctxHit = (data.context || []).find(c => c.session_id === sid);
+  if (ctxHit) return ctxHit.agent;
+  for (const d of data.drivers || []) {
+    const s = (d.sessions || []).find(x => x.id === sid);
+    if (s) {
+      const tm = /^inbox-([A-Za-z0-9][\w.-]{0,63})$/.exec(String(s.title || '').trim());
+      if (tm) return tm[1];
+      if (s.agent && !(d.name === 'agy' && ['agy', 'gemini'].includes(s.agent))) return s.agent;
+    }
+  }
+  const actHit = (data.activeSessions || []).find(s => s.id === sid);
+  if (actHit) {
+    const tm = /^inbox-([A-Za-z0-9][\w.-]{0,63})$/.exec(String(actHit.title || '').trim());
+    if (tm) return tm[1];
+    if (actHit.agent && !(actHit.driver === 'agy' && ['agy', 'gemini'].includes(actHit.agent))) return actHit.agent;
+  }
+  const lchHit = (data.launches || []).find(l => l.session_id === sid && l.agent);
+  if (lchHit) return lchHit.agent;
+  const m = /^ses_([A-Za-z0-9][\w.-]{0,63})_inbox/.exec(sid);
+  return m ? m[1] : null;
+}
+
+function pushTrace(key, entry) {
+  if (!key) return;
+  const list = (liveTrace[key] ||= []);
+  if (list[0] && list[0].text === entry.text && Math.abs(list[0].at - entry.at) < 1500) return;
+  list.unshift(entry);
+  if (list.length > 25) list.length = 25;
+}
+
+function setActivity(agent, sid, entry) {
+  if (agent) liveActivity[agent] = entry;
+  if (sid) liveActivity[sid] = entry;
+}
+
+function toolDetail(inp) {
+  if (!inp || typeof inp !== 'object') return '';
+  const raw = inp.toolSummary || inp.command || inp.filePath || inp.path || inp.TargetFile || inp.pattern || inp.query || inp.code || '';
+  return (String(raw).split('\n').find(l => l.trim()) || '').trim().slice(0, 72);
+}
+
+function ingestEvent(ev) {
+  if (!ev || typeof ev !== 'object') return;
+  if (typeof ev.n === 'number') sseHead = Math.max(sseHead, ev.n);
+  const at = typeof ev.at === 'number' ? ev.at : Date.now();
+  const payload = ev.data && typeof ev.data === 'object' ? ev.data : ev;
+  const type = payload.type;
+  const inner = payload.data && typeof payload.data === 'object' ? payload.data : {};
+  const sid = payload.sessionID || inner.sessionID || null;
+  const cwd = payload.location?.directory || null;
+  const resolved = agentFromSession(sid);
+  const agent = resolved || (inner.agent && !(payload.driver === 'agy' && ['agy', 'gemini'].includes(inner.agent)) ? inner.agent : null);
+  if (!type) return;
+
+  if (type === 'session.tool.input.started' && inner.id && inner.name) {
+    toolNames.set(inner.id, inner.name);
+    if (toolNames.size > 400) toolNames.delete(toolNames.keys().next().value);
+    setActivity(agent, sid, { label: `${inner.name}…`, at, cwd, kind: 'tool' });
+    return;
+  }
+  if (type === 'session.tool.called') {
+    const tool = toolNames.get(inner.id) || inner.name || 'tool';
+    const detail = toolDetail(inner.input);
+    const label = detail ? `${tool}: ${detail}` : tool;
+    setActivity(agent, sid, { label, at, cwd, kind: 'tool' });
+    pushTrace(agent || sid, { at, badge: tool, text: detail || tool, cwd: shortDir(cwd) });
+    if (agent && sid) pushTrace(sid, { at, badge: tool, text: detail || tool, cwd: shortDir(cwd) });
+    return;
+  }
+  if (type === 'session.tool.success') {
+    const cur = (agent && liveActivity[agent]) || (sid && liveActivity[sid]);
+    if (cur) cur.at = at;
+    return;
+  }
+  if (type === 'session.reasoning.started' || type === 'session.reasoning.delta') {
+    const cur = (agent && liveActivity[agent]) || (sid && liveActivity[sid]);
+    if (!cur || cur.kind === 'reasoning' || at - cur.at > 8000) {
+      setActivity(agent, sid, { label: 'reasoning', at, cwd: cwd || cur?.cwd || null, kind: 'reasoning' });
+    }
+    return;
+  }
+  if (type === 'session.text.started' || type === 'session.text.delta') {
+    const cur = (agent && liveActivity[agent]) || (sid && liveActivity[sid]);
+    if (!cur || cur.kind === 'text' || cur.kind === 'reasoning' || at - cur.at > 8000) {
+      setActivity(agent, sid, { label: 'writing reply', at, cwd: cwd || cur?.cwd || null, kind: 'text' });
+    }
+    return;
+  }
+  if (type === 'session.step.started') {
+    const cur = (agent && liveActivity[agent]) || (sid && liveActivity[sid]);
+    setActivity(agent, sid, { label: cur?.label || 'running step', at, cwd: cwd || cur?.cwd || null, kind: cur?.kind || 'step' });
+    pushTrace(agent || sid, { at, badge: 'step', text: `step started${cwd ? ` (${shortDir(cwd)})` : ''}` });
+    return;
+  }
+  if (type === 'session.execution.failed' || type === 'session.step.failed') {
+    const msg = inner.error?.message || inner.error?.type || payload.error?.message || 'execution failed';
+    if (sid) liveSessionErrors[sid] = { at, message: msg, type: inner.error?.type || type, agent };
+    pushTrace(agent || sid, { at, badge: 'error', tone: 'crit', text: msg });
+    return;
+  }
+  if (type === 'session.execution.ended' || type === 'session.execution.succeeded' || type === 'driver.idle') {
+    if (agent) delete liveActivity[agent];
+    if (sid) delete liveActivity[sid];
+    pushTrace(agent || sid, { at, badge: 'done', tone: 'ok', text: 'turn ended' });
+    return;
+  }
+  if (type === 'driver.status') {
+    const su = inner.sessionUpdate;
+    if (su === 'tool_call' || su === 'tool_call_update') {
+      const name = inner.name || inner.kind || 'tool';
+      const arg = inner.args?.toolSummary || inner.title || payload.text || inner.args?.CommandLine || inner.args?.Path || inner.args?.TargetFile || '';
+      const shortArg = String(arg).trim().split('\n')[0].slice(0, 72);
+      const label = !shortArg ? name : (shortArg.toLowerCase().includes(name.toLowerCase()) ? shortArg : `${name}: ${shortArg}`);
+      setActivity(agent, sid, { label, at, cwd, kind: 'tool' });
+      if (su === 'tool_call') pushTrace(agent || sid, { at, badge: name, text: shortArg || name });
+    } else if (su === 'agent_thought_chunk') {
+      const cur = (agent && liveActivity[agent]) || (sid && liveActivity[sid]);
+      if (!cur || cur.kind === 'reasoning' || at - cur.at > 8000) {
+        setActivity(agent, sid, { label: 'reasoning', at, cwd: cwd || cur?.cwd || null, kind: 'reasoning' });
+      } else {
+        cur.at = at;
+      }
+    } else if (su === 'agent_message_chunk') {
+      const cur = (agent && liveActivity[agent]) || (sid && liveActivity[sid]);
+      if (!cur || cur.kind === 'text' || cur.kind === 'reasoning' || at - cur.at > 8000) {
+        setActivity(agent, sid, { label: 'writing reply', at, cwd: cwd || cur?.cwd || null, kind: 'text' });
+      }
+    }
+  }
+}
+
+function connectEvents() {
+  if (SAMPLE || typeof EventSource !== 'function' || sseSource) return;
+  try {
+    sseSource = new EventSource(`/api/events${sseHead ? `?since=${sseHead}` : ''}`);
+    sseSource.onmessage = e => {
+      try {
+        const ev = JSON.parse(e.data);
+        ingestEvent(ev);
+        const t = ev?.data?.type;
+        if (t && !t.endsWith('.delta') && t !== 'driver.delta') scheduleDraw();
+      } catch { /* ignore malformed event */ }
+    };
+  } catch { /* SSE optional */ }
 }
 
 function pulse(m) {
@@ -268,7 +573,91 @@ function pulse(m) {
   }
 }
 
-let refreshSeq = 0;
+function extractMessageActivity(msgs, now, fallbackAt) {
+  let foundErr = null, okAt = 0, nowLabel = null, nowAt = 0;
+  for (const m of msgs) {
+    const t = m.time?.completed || m.time?.created || fallbackAt || 0;
+    if (!foundErr && !okAt) {
+      if ((m.type === 'idle' && (m.outcome === 'failed' || m.error)) || m.failed || m.error) {
+        foundErr = { at: t || now, type: m.error?.type || 'error', message: m.error?.message || m.text || 'Turn failed' };
+      } else if ((m.role === 'assistant' || m.type === 'assistant') && (m.text || (Array.isArray(m.content) && m.content.some(p => p.type === 'text' && p.text)))) {
+        okAt = t || now;
+      }
+    }
+    if (!nowLabel && (m.role === 'assistant' || m.type === 'assistant') && Array.isArray(m.content)) {
+      const tools = m.content.filter(c => c && c.type === 'tool');
+      const lastTool = tools.at(-1);
+      if (lastTool) {
+        const tool = lastTool.name || lastTool.tool || 'tool';
+        const arg = toolDetail(lastTool.state?.input || lastTool.input);
+        nowLabel = arg ? `${tool}: ${arg}` : tool;
+        nowAt = t;
+      } else if (m.content.some(c => c && c.type === 'text' && c.text?.trim())) {
+        nowLabel = 'writing reply';
+        nowAt = t;
+      } else if (m.content.some(c => c && c.type === 'reasoning')) {
+        nowLabel = 'reasoning';
+        nowAt = t;
+      }
+    }
+    if (!nowLabel && (m.role === 'user' || m.type === 'user')) {
+      const parsed = parseInboxItem({ id: m.id, time: m.time, payload: { text: m.text || (Array.isArray(m.content) ? m.content.filter(c => c.type === 'text').map(c => c.text).join('\n') : '') } });
+      if (parsed?.topic || parsed?.firstLine) {
+        nowLabel = parsed.topic || parsed.firstLine;
+        nowAt = t;
+      }
+    }
+  }
+  return { foundErr, okAt, nowLabel, nowAt };
+}
+
+async function enrichLiveDetails(now) {
+  if (SAMPLE) return;
+  const targets = new Map();
+  for (const c of data.context || []) {
+    if (!c.session_id || c.agent === HUMAN) continue;
+    if (c.agent === selected || !c.idle || (c.last_at && now - Date.parse(c.last_at) < 2 * 3600_000)) {
+      targets.set(c.session_id, { sid: c.session_id, agent: c.agent, working: !c.idle, stamp: c.last_at || '' });
+    }
+  }
+  for (const s of data.activeSessions || []) {
+    if (!s.id) continue;
+    const ag = agentFromSession(s.id);
+    if (!ag || ag === HUMAN) continue;
+    targets.set(s.id, { sid: s.id, agent: ag, working: s.state === 'working', stamp: String(s.time?.updated || s.time?.busy || '') });
+  }
+  await Promise.all([...targets.values()].slice(0, 10).map(async t => {
+    const prev = checkedMsgs.get(t.sid);
+    if (prev && prev.stamp === t.stamp && (!t.working || now - prev.at < 4500)) return;
+    checkedMsgs.set(t.sid, { stamp: t.stamp, at: now });
+    const r = await load(`/api/sessions/${encodeURIComponent(t.sid)}/messages`);
+    if (!r.data) return;
+    const info = extractMessageActivity(r.data, now, Date.parse(t.stamp) || 0);
+    if (info.foundErr) liveSessionErrors[t.sid] = { ...info.foundErr, agent: t.agent };
+    else delete liveSessionErrors[t.sid];
+    liveSessionDetails[t.sid] = info;
+  }));
+
+  const inboxTargets = new Set([
+    selected,
+    ...(data.context || []).filter(c => !c.idle && c.agent !== HUMAN).map(c => c.agent),
+    ...(data.activeSessions || []).filter(s => s.state === 'working').map(s => agentFromSession(s.id)),
+  ].filter(Boolean));
+  await Promise.all([...inboxTargets].slice(0, 5).map(async ag => {
+    const prev = checkedInboxes.get(ag) || 0;
+    if (now - prev < 10_000) return;
+    checkedInboxes.set(ag, now);
+    const r = await load(`/api/agents/${encodeURIComponent(ag)}/inbox`);
+    if (!r.data) return;
+    queuedCounts[ag] = r.data.length;
+    queuedItems[ag] = r.data.slice(0, 6).map(it => {
+      const p = parseInboxItem(it);
+      return { from: p?.sender || 'inbox', text: p?.firstLine || '(message)', at: p?.at || it.time?.created || 0 };
+    });
+  }));
+}
+
+let refreshSeq = 0, bootDone = false;
 async function refresh() {
   const seq = ++refreshSeq;
   if (SAMPLE) {
@@ -277,6 +666,16 @@ async function refresh() {
     if (!data.agents) data = sample();
     $('connection').textContent = 'Sample data, nothing is sent';
   } else {
+    if (!bootDone) {
+      bootDone = true;
+      const [meta, recent] = await Promise.all([load('/controller-meta'), load('/api/events-recent')]);
+      if (meta.body) controllerMeta = meta.body;
+      if (recent.events) {
+        sseHead = recent.head || 0;
+        for (const ev of recent.events) ingestEvent(ev);
+      }
+      connectEvents();
+    }
     const health = await load('/api/health'), c = connectionText(health);
     const got = await Promise.all(Object.entries(SOURCES).map(async ([n, path]) => [n, await load(path)]));
     if (seq !== refreshSeq) return;
@@ -286,9 +685,13 @@ async function refresh() {
       data[n] = r.data;
       if (r.session_id) data[`${n}SessionId`] = r.session_id;
       else if (n === 'inbox') delete data.inboxSessionId;
+      if (r.work_errors) data.workLogErrors = r.work_errors;
+      if (r.warnings) data.limitsWarnings = r.warnings;
+      if (r.errors) data.limitsErrors = r.errors;
     }
+    await enrichLiveDetails(Date.now());
     const part = c.state === 'online' && errors.length;
-    $('api-dot').className = `dot ${c.state !== 'online' ? 'crit' : part ? 'warn' : 'ok'}`;
+    $('api-dot').className = `dot ${c.state === 'offline' ? 'crit' : part || c.state === 'warn' ? 'warn' : 'ok'}`;
     $('connection').textContent = part ? `Connected, but could not read ${errors.join(', ')}` : c.text;
     $('connection').title = $('connection').textContent;
   }
@@ -307,6 +710,10 @@ function light(key, state) {
 
 /** Send requests in order, stopping at the first failure. Lights the button and writes down the result. */
 async function run(what, agent, id, requests) {
+  if (controllerMeta.readOnly && !SAMPLE) {
+    say('Read-only mode: live agents cannot be changed from here.');
+    return { ok: false, error: 'read-only mode' };
+  }
   const key = `${agent}:${id}`;
   if (lights.get(key) === 'busy') return null;
   light(key, 'busy');
@@ -488,7 +895,38 @@ async function handle(id) {
   }
 }
 
-function pick(id) { if (view.all.some(s => s.id === id)) { selected = id; draw(); } }
+async function openQuotaModal() {
+  const d = view?.d || data, now = Date.now();
+  const lims = d.limits || [], errs = d.limitsErrors || [];
+  const rows = [
+    ...lims.map(l => ({
+      who: 'assistant',
+      label: `${l.provider}${l.group ? ` (${l.group})` : ''} · ${l.window}`,
+      text: `${l.balance != null ? `$${Number(l.balance).toFixed(2)} ${l.currency || ''}` : `${l.used_percent}% used`}${l.resets_at ? ` · resets ${until(l.resets_at, now)}` : ''}`,
+    })),
+    ...errs.map(e => ({ who: 'error', label: `${e.provider} · probe error`, text: e.error })),
+  ];
+  await ask({ title: 'Provider quotas & service limits', text: 'Live telemetry from GET /limits.', rows });
+}
+
+async function openInboxHistory() {
+  const now = Date.now();
+  const wait = sortNewestFirst(needs(view?.d || data).filter(n => !dismissed.has(n.id) && (n.kind === 'Inbox' || n.kind === 'Alert')));
+  const res = await ask({
+    title: `Human-supervisor inbox (${wait.length})`,
+    text: 'Newest first. Click any item to answer, select its agent, or mark Done.',
+    items: wait.map(n => ({
+      id: n.id,
+      tone: n.kind === 'Alert' ? 'crit' : 'warn',
+      who: n.sender || n.kind,
+      reason: n.text,
+      age: validAt(n.at) ? ago(n.at, now) : '',
+    })),
+  });
+  if (res?.action === 'pick' && res.id) handle(res.id);
+}
+
+function pick(id) { if (view.all.some(s => s.id === id)) { selected = id; if (!SAMPLE) enrichLiveDetails(Date.now()).then(() => draw()); draw(); } }
 function show(name) { page = name; history.replaceState(null, '', `#${name}`); draw(); }
 const act = id => { const s = agentNow(selected); if (s && DO[id]) DO[id](s); };
 
@@ -536,6 +974,8 @@ document.addEventListener('click', e => {
   if (e.target === $('palette')) return $('palette').close();
   if (doing) return act(doing.dataset.do);
   if (need) return handle(need.dataset.need);
+  if (on('#open-inbox-history')) return openInboxHistory();
+  if (on('#quota-strip')) return openQuotaModal();
   if (row) return choose(Number(row.dataset.row));
   if (chip) { filter[chip.dataset.filter] = chip.dataset.value; return draw(); }
   if (tab) return show(tab.dataset.view);
@@ -561,7 +1001,7 @@ document.addEventListener('keydown', e => {
   if (VIEWS[Number(k) - 1]) return show(VIEWS[Number(k) - 1]);
   if (k === 'T') return newTicket();
   if (k === 'J' || k === 'K') {
-    const ids = [...new Set([...queue().map(c => c.agent), ...view.shown.map(s => s.id)])].filter(id => agentNow(id)), i = ids.indexOf(selected);
+    const ids = [...new Set([...queue(view.d || data, Date.now()).items.map(c => c.agent), ...view.shown.map(s => s.id)])].filter(id => agentNow(id)), i = ids.indexOf(selected);
     return pick(ids[(i + (k === 'J' ? 1 : -1) + ids.length) % ids.length]);
   }
   const a = ACTIONS.find(x => x.k === k);
