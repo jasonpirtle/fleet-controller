@@ -556,11 +556,18 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
     focus() { fakes.document.activeElement = this; },
     setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
   };
-  let currentInput = inspectorInput;
+  const wireInput = {
+    value: '', selectionStart: 0, selectionEnd: 0,
+    dataset: { inspectorMessageInput: 'wire' },
+    focus() { fakes.document.activeElement = this; },
+    setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
+  };
+  const inputs = { anvil: inspectorInput, wire: wireInput };
+  let selectedForInspector = 'anvil', sessionVisible = true;
   let logQuery = 0;
   get('insp-feed').querySelector = selector => selector === '.insp-session-log'
     ? (logQuery++ % 2 ? refreshedLog : firstLog)
-    : selector === '[data-inspector-message-input]' ? currentInput : null;
+    : selector === '[data-inspector-message-input]' && sessionVisible ? inputs[selectedForInspector] : null;
   fakes.document.activeElement = inspectorInput;
   on.input({ target: inspectorInput });
   assert.equal(inspectorInput.value, 'half written message');
@@ -576,6 +583,21 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.equal(inspectorInput.value, 'half written message', 'new session messages preserve the draft');
   assert.equal(inspectorInput.selectionStart, 7, 'new session messages preserve the cursor');
   assert.equal(fakes.document.activeElement, inspectorInput, 'new session messages preserve focus');
+  sessionVisible = false;
+  on.click({ target: { closest: sel => sel === '[data-inspector-tab]' ? { dataset: { inspectorTab: 'overview' } } : null } });
+  assert.doesNotMatch(get('insp-feed').innerHTML, /half written message/, 'overview does not expose the Session draft');
+  sessionVisible = true;
+  on.click({ target: { closest: sel => sel === '[data-inspector-tab]' ? { dataset: { inspectorTab: 'session' } } : null } });
+  assert.match(get('insp-feed').innerHTML, /half written message/, 'switching back restores the Session draft');
+  assert.equal(inspectorInput.selectionStart, 7, 'tab changes restore the cursor');
+  assert.equal(fakes.document.activeElement, inspectorInput, 'tab changes restore focus');
+  selectedForInspector = 'wire';
+  on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'wire' } } : null } });
+  await waitFor(() => get('insp-feed').innerHTML.includes('Claude lane session.'));
+  assert.doesNotMatch(get('insp-feed').innerHTML, /half written message/, 'one agent never sees another agent’s draft');
+  selectedForInspector = 'anvil';
+  on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'anvil' } } : null } });
+  assert.match(get('insp-feed').innerHTML, /half written message/, 'returning to an agent restores only its own draft');
   const msgForm = { dataset: { inspectorMessage: 'anvil' }, elements: { message: { value: 'Inspector message' } } };
   on.submit({ target: { closest: sel => sel === '[data-inspector-message]' ? msgForm : null }, preventDefault() {} });
   await waitFor(() => writes.some(([, path, body]) => path === '/agents/anvil/inbox' && body?.text === 'Inspector message'));
@@ -603,7 +625,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
     value: 'keep this after failure', selectionStart: 8, selectionEnd: 8,
     dataset: { inspectorMessageInput: 'anvil' },
   };
-  currentInput = failedDraft;
+  inputs.anvil = failedDraft;
   on.input({ target: failedDraft });
   const failedForm = { dataset: { inspectorMessage: 'anvil' }, elements: { message: failedDraft } };
   on.submit({ target: { closest: sel => sel === '[data-inspector-message]' ? failedForm : null }, preventDefault() {} });
