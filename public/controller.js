@@ -9,6 +9,9 @@ let SAMPLE = new URLSearchParams(location.search).has('sample');
 const DAY_MS = 24 * 3600_000;
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const VIEWS = ['board', 'topology', 'activity'];
+const HELM_BASE = 'http://127.0.0.1:8840/#s=';
+let inspectorTab = localStorage.getItem('fleet-controller-inspector-tab') === 'session' ? 'session' : 'overview';
+const inspectorSessions = new Map();
 const initials = name => (name.split(/[-_. ]+/).filter(Boolean).map(w => w[0]).join('').slice(0, 2) || '?').toUpperCase().padEnd(2, name[1]?.toUpperCase() || '');
 const COLORS = { pm: '#7c3aed', be: '#0369a1', pe: '#0369a1', sr: '#4338ca', fe: '#b45309', devops: '#0e7490', pt: '#15803d', qa: '#15803d', po: '#be185d' };
 const colorOf = role => COLORS[role] || '#475569';
@@ -584,16 +587,21 @@ function drawHandoffDetail() {
 function drawInspector(d, now) {
   const s = agentNow(selected);
   if (!s) { put($('insp-head'), '<h2 class="insp-name">No agent selected</h2><p class="insp-sub">Pick one to control it.</p>'); put($('insp-feed'), ''); put($('dock'), ''); return; }
+  const tabButtons = `<div class="insp-tabs" role="tablist" aria-label="Agent details"><button type="button" role="tab" class="insp-tab${inspectorTab === 'overview' ? ' active' : ''}" aria-selected="${inspectorTab === 'overview'}" data-inspector-tab="overview">Overview</button><button type="button" role="tab" class="insp-tab${inspectorTab === 'session' ? ' active' : ''}" aria-selected="${inspectorTab === 'session'}" data-inspector-tab="session">Session</button></div>`;
   if (s.seat) {
-    put($('insp-head'), `<div class="insp-title-row"><div class="insp-identity">${face(s, 'insp-avatar')}<div><div class="insp-title-line"><h2 class="insp-name">${h(s.name)}</h2><span class="agent-job">${h(s.job)}</span></div><div class="insp-sub">${h(s.model)}</div></div></div></div>
-      <div class="card-badges"><span class="pill ${s.working ? 'info' : 'neutral'}">${s.working ? 'Working' : 'Done'}</span><span class="pill neutral">${h(s.stage)}</span></div>
-      <p class="insp-sub">Project: ${h(s.workspace)}</p><p class="insp-sub">Ticket: ${h(s.ticket)} — ${h(s.request)}</p>`);
-    put($('insp-feed'), s.session
-      ? `<div class="section-kicker"><span>Ticket session</span><button type="button" class="link" data-do="read">Read its conversation</button></div>`
-      : '<p class="sub-note">No session ID was provided for this ticket hop.</p>');
-    put($('dock'), s.session && s.working
-      ? `<div class="action-group"><div class="section-kicker"><span>Ticket session</span></div><div class="action-grid"><button type="button" class="act-btn stop" data-do="stop"><span>Stop this turn</span></button></div></div>`
-      : '');
+    const seatMoves = view.list.filter(m => m.from === s.id || m.to === s.id).slice(0, 8);
+    const seatTrace = [...(d.liveTrace?.[s.id] || liveTrace[s.id] || (s.session ? liveTrace[s.session] : null) || [])].slice(0, 15);
+    const seatFailures = s.recentFailures || [];
+    const seatOverview = `<div class="card-badges"><span class="pill ${s.working ? 'info' : 'neutral'}">${s.working ? 'Working' : 'Done'}</span><span class="pill neutral">${h(s.stage)}</span></div>
+      <div class="kpi-grid"><div class="kpi"><span class="kpi-label">Context used</span><span class="kpi-val">not known</span><span class="kpi-foot">session tokens not reported</span></div><div class="kpi"><span class="kpi-label">New tokens today</span><span class="kpi-val">not known</span><span class="kpi-foot">not known</span></div></div>
+      <div class="insp-now"><div class="section-kicker">Current work</div><p>${s.nowDoing ? h(s.nowDoing.label) : 'not known'}</p><div class="insp-meta-row"><span>Working directory: not known</span><span>Active sessions: not known</span><span>Queued inbox: not known</span></div></div>
+      <div class="insp-now"><div class="section-kicker">Agent details</div><p>Model: ${h(s.model || 'not known')}</p><p>Project: ${h(s.workspace || 'not known')}</p><p>Ticket: ${h(s.ticket || 'not known')}</p><p>Stage: ${h(s.stage || 'not known')}</p></div>
+      <div class="insp-disclosure"><strong>Live trace (${seatTrace.length})</strong>${seatTrace.map(t => `<div class="trace-row"><span class="trace-age">${h(ago(t.at, now))}</span><span class="pill ${h(t.tone || 'neutral')}">${h(t.badge)}</span><span class="trace-txt">${h(t.text)}</span></div>`).join('') || '<p class="sub-note">not known</p>'}</div>
+      <div class="insp-disclosure"><strong>Recent failures (${seatFailures.length})</strong>${seatFailures.map(f => `<div class="trace-row"><span class="trace-age">${f.at ? h(ago(f.at, now)) : ''}</span><span class="pill crit">${h(f.source)}</span><span class="trace-txt">${h(f.ticket ? `${f.ticket}: ${f.text}` : f.text)}</span></div>`).join('') || '<p class="sub-note">not known</p>'}</div>
+      <div class="insp-disclosure"><strong>Recent work</strong>${seatMoves.map(m => `<div class="ev-item"><div class="ev-top"><span>${m.from === s.id ? `→ ${partyInline(m.to)}` : `← ${partyInline(m.from)}`}</span><span>${h(ago(m.at, now))}</span></div><div class="ev-text">${h(m.text)}</div></div>`).join('') || '<p class="sub-note">No hand-offs yet.</p>'}</div>`;
+    put($('insp-head'), `<div class="insp-title-row"><div class="insp-identity">${face(s, 'insp-avatar')}<div><div class="insp-title-line"><h2 class="insp-name">${h(s.name)}</h2><span class="agent-job">${h(s.job)}</span></div><div class="insp-sub">${h(s.model || 'not known')}</div></div></div></div>${tabButtons}<p class="insp-sub">Project: ${h(s.workspace || 'not known')} · Ticket: ${h(s.ticket || 'not known')} · Stage: ${h(s.stage || 'not known')}</p>`);
+    putInspectorFeed(inspectorTab === 'session' ? renderInspectorSession(s) : `${seatOverview}${s.session ? '<button type="button" class="link" data-do="read">Read its conversation</button>' : ''}`);
+    put($('dock'), `<div class="action-group"><div class="section-kicker"><span>Actions</span></div><div class="action-grid">${ACTIONS.filter(a => a.id !== 'stop').map(a => `<button type="button" class="act-btn ${a.cls || ''}" disabled title="This action is unavailable for a ticket seat"><span>${h(a.label)}</span><span class="action-disabled-reason">Unavailable for ticket seats</span></button>`).join('')}${s.session && s.working ? `<button type="button" class="act-btn stop" data-do="stop" data-stop-session="${h(s.session)}"><span>Stop this turn</span></button>` : ''}</div></div>`);
     return;
   }
   const pct = used(s), full = pct !== null && pct >= 100, said = answers.get(s.id), list = view.list.filter(m => m.from === s.id || m.to === s.id).slice(0, 8);
@@ -617,7 +625,7 @@ function drawInspector(d, now) {
       ${s.queuedCount > 0 ? `<span>${s.queuedCount} queued in inbox</span>` : ''}
     </div>
   </div>` : '';
-  put($('insp-head'), `<div class="insp-title-row"><div class="insp-identity">${face(s, 'insp-avatar')}<div><div class="insp-title-line"><h2 class="insp-name">${h(s.name)}</h2>${s.job ? ` <span class="agent-job">${h(s.job)}</span>` : ''}</div><div class="insp-sub">${h(modelOf(s))} · ${h(ago(s.activityAt || s.lastAt, now))}</div></div></div></div>
+  put($('insp-head'), `<div class="insp-title-row"><div class="insp-identity">${face(s, 'insp-avatar')}<div><div class="insp-title-line"><h2 class="insp-name">${h(s.name)}</h2>${s.job ? ` <span class="agent-job">${h(s.job)}</span>` : ''}</div><div class="insp-sub">${h(modelOf(s))} · ${h(ago(s.activityAt || s.lastAt, now))}</div></div></div></div>${tabButtons}
     <div class="card-badges">${pills(s)}<span class="pill neutral">${COLUMNS.find(c => c.id === s.column).name}</span>${s.lane ? `<span class="pill neutral mono">${h(s.lane)}</span>` : ''}</div>
     ${errorBox}${nowBox}
     <div class="kpi-grid"><div class="kpi"><span class="kpi-label">Context used</span><span class="kpi-val${full ? ' crit' : pct !== null && pct >= 80 ? ' warn' : ''}">${pct === null ? 'unknown' : `${pct}%`}</span>${bar(pct)}<span class="kpi-foot">${pct === null ? 'session tokens not reported' : full ? `<strong>${pct - 100}% over the limit</strong>` : `of ${compact(s.limit)} tokens`}</span></div>
@@ -627,11 +635,51 @@ function drawInspector(d, now) {
   const queuedHtml = qItems.length ? `<details class="insp-disclosure"><summary>Queued inbox (${qItems.length})</summary><div class="trace-list">${qItems.map(q => `<div class="ev-item"><div class="ev-top"><span>${h(q.from)}</span><span>${q.at ? h(ago(q.at, now)) : ''}</span></div><div class="ev-text">${h(q.text)}</div></div>`).join('')}</div></details>` : '';
   const pastHtml = s.recentFailures?.length ? `<details class="insp-disclosure"><summary>Recent failures (${s.recentFailures.length})</summary><div class="trace-list">${s.recentFailures.map(f => `<div class="trace-row"><span class="trace-age">${f.at ? h(ago(f.at, now)) : ''}</span><span class="pill crit">${h(f.source)}</span><span class="trace-txt" title="${h(f.raw)}">${h(f.ticket ? `${f.ticket}: ${f.text}` : f.text)}</span></div>`).join('')}</div></details>` : '';
 
-  put($('insp-feed'), `<div class="section-kicker"><span>Recent work</span><span class="insp-feed-links"><button type="button" class="link" id="do-chat" data-open-chat="${h(s.id)}">Open in Assistant</button><button type="button" class="link" id="do-read" data-do="read">Read its conversation</button></span></div>
+  putInspectorFeed(inspectorTab === 'session' ? renderInspectorSession(s) : `<div class="section-kicker"><span>Recent work</span><span class="insp-feed-links"><button type="button" class="link" id="do-chat" data-open-chat="${h(s.id)}">Open in Assistant</button><button type="button" class="link" id="do-read" data-do="read">Read its conversation</button></span></div>
     ${said ? `<div class="ev-item reply"><div class="ev-top"><span>${said.waiting ? `${h(HUMAN_NAME)} asked` : 'Latest reply'}</span><span>${clock(said.at)}</span></div><div class="ev-text" id="answer">${h(said.text)}</div></div>` : ''}
     ${traceHtml}${queuedHtml}${pastHtml}
     ${list.map(m => `<div class="ev-item"><div class="ev-top"><span>${m.from === s.id ? `→ ${partyInline(m.to)}` : `← ${partyInline(m.from)}`}</span><span>${h(ago(m.at, now))}</span></div><div class="ev-text">${h(m.text)}</div></div>`).join('') || (trace.length || pastHtml ? '' : '<p class="sub-note">No hand-offs yet.</p>')}`);
   put($('dock'), ['Quick ask', 'Interact', 'Lifecycle'].map(group => `<div class="action-group"><div class="section-kicker"><span>${group}</span></div><div class="action-grid${group === 'Quick ask' ? ' quad' : ''}">${ACTIONS.filter(a => a.group === group).map(a => `<button type="button" class="act-btn ${a.cls || ''}${a.id === 'clear' && full ? ' recommended' : ''}" id="do-${a.id}" data-do="${a.id}" aria-keyshortcuts="${a.k}" ${lights.has(`${s.id}:${a.id}`) ? `data-state="${lights.get(`${s.id}:${a.id}`)}"` : ''}><span>${a.id === 'bench' && !s.on ? 'Unbench' : a.label}</span><kbd>${a.k}</kbd></button>`).join('')}</div></div>`).join(''));
+}
+
+function putInspectorFeed(html) {
+  const oldLog = $('insp-feed').querySelector('.insp-session-log');
+  const top = oldLog?.scrollTop || 0;
+  const following = oldLog ? oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight < 80 : true;
+  put($('insp-feed'), html);
+  const log = $('insp-feed').querySelector('.insp-session-log');
+  if (log && oldLog) log.scrollTop = following ? log.scrollHeight : top;
+}
+
+function renderInspectorSession(s) {
+  const session = s.session || '';
+  const openCode = Boolean(session && !String(session).includes(':') && /^[A-Za-z0-9_-]+$/.test(session));
+  const inbox = !s.seat;
+  let body = '';
+  if (!session) body = `<p class="sub-note">No session is available for this agent.</p>${inbox ? `<button type="button" class="link" data-open-chat="${h(s.id)}">Open in Assistant</button><form class="insp-message-form" data-inspector-message="${h(s.id)}"><label for="inspector-message">Message ${h(s.name)}</label><textarea id="inspector-message" name="message" rows="2" required></textarea><button type="submit" class="act-btn">Send</button></form>` : '<p class="sub-note">This ticket session is read-only; a message to the agent goes to its other inbox.</p>'}`;
+  else {
+    let cache = inspectorSessions.get(session);
+    if (!cache) { cache = { loading: true, items: [], error: '', nextRead: 0 }; inspectorSessions.set(session, cache); }
+    if (!SAMPLE && Date.now() >= cache.nextRead && !cache.loading) cache.loading = true;
+    if (cache.loading && !SAMPLE) {
+      cache.nextRead = Date.now() + 5000;
+      load(`/api/sessions/${encodeURIComponent(session)}/messages`).then(r => {
+        const current = inspectorSessions.get(session);
+        if (!current) return;
+        current.loading = false;
+        current.error = r.error || '';
+        if (r.data) current.items = A.transcript(r.data);
+        draw();
+      });
+    }
+    if (SAMPLE && !cache.items.length) cache.loading = false;
+    const transcript = cache.items.length
+      ? cache.items.map(item => `<article class="insp-session-message ${h(item.who)}"><strong>${item.who === 'user' ? h(HUMAN_NAME) : h(s.name)}</strong><p>${h(item.text)}</p></article>`).join('')
+      : cache.loading ? '<p class="sub-note">Loading…</p>' : cache.error ? `<p class="sub-note">${h(cache.error)}</p>` : '<p class="sub-note">No messages in this session yet.</p>';
+    const helm = openCode ? `<a class="link" href="${HELM_BASE}${encodeURIComponent(session)}" target="_blank" rel="noopener noreferrer">Open in Helm</a>` : `<span class="sub-note">Helm shows OpenCode sessions only.</span>${inbox ? `<button type="button" class="link" data-open-chat="${h(s.id)}">Open in Assistant</button>` : ''}`;
+    body = `<div class="insp-session-tools">${helm}</div><div class="insp-session-log" role="log" aria-live="polite">${transcript}</div>${inbox ? `<form class="insp-message-form" data-inspector-message="${h(s.id)}"><label for="inspector-message">Message ${h(s.name)}</label><textarea id="inspector-message" name="message" rows="2" required></textarea><button type="submit" class="act-btn">Send</button></form>` : '<p class="sub-note">This ticket session is read-only; a message to the agent goes to its other inbox.</p>'}`;
+  }
+  return `<div class="section-kicker"><span>Session</span></div>${body}`;
 }
 
 let down = false;
@@ -1297,6 +1345,19 @@ $('palette').addEventListener('keydown', e => {
 document.addEventListener('click', e => {
   if (e.target.closest?.('#assistant-panel')) { if (handoffDetail) closeHandoff(); return; }
   const on = sel => e.target.closest(sel);
+  const inspectorTabButton = on('[data-inspector-tab]');
+  if (inspectorTabButton) {
+    inspectorTab = inspectorTabButton.dataset.inspectorTab === 'session' ? 'session' : 'overview';
+    localStorage.setItem('fleet-controller-inspector-tab', inspectorTab);
+    return draw();
+  }
+  const stopSessionButton = on('[data-stop-session]');
+  if (stopSessionButton) {
+    const session = stopSessionButton.dataset.stopSession;
+    const agent = stopSessionButton.closest('#inspector') ? agentNow(selected) : null;
+    if (session && agent?.session === session && agent.working) DO.stop({ ...agent, session });
+    return;
+  }
   if (handoffDetail && !on('#handoff-detail') && !on('[data-handoff]')) closeHandoff();
   if (on('.handoff-close')) return closeHandoff();
   const expand = on('[data-handoff-show-all]');
@@ -1334,6 +1395,19 @@ document.addEventListener('click', e => {
   pick(agent.dataset.agent);
   // On a narrow screen the controls sit below the board, so go to them.
   if (matchMedia('(max-width: 1060px)').matches) document.querySelector('.inspector').scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth' });
+});
+document.addEventListener('submit', async e => {
+  const form = e.target.closest?.('[data-inspector-message]');
+  if (!form) return;
+  e.preventDefault();
+  const id = form.dataset.inspectorMessage;
+  const input = form.elements.message;
+  const text = input.value.trim();
+  if (!text || agentNow(id)?.seat) return;
+  input.disabled = true;
+  const result = await assistant.sendToAgent(id, text);
+  if (result.ok) input.value = '';
+  input.disabled = false;
 });
 document.addEventListener('dblclick', e => {
   if (e.target.closest?.('#assistant-panel')) return;
