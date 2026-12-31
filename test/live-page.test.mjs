@@ -40,7 +40,8 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   ];
   const reads = [];
   const writes = [];
-  let failTeamRead = false, includeNewSessionMessage = false;
+  let failTeamRead = false, includeNewSessionMessage = false, failWireSession = false, failAgentMessage = false;
+  let wireSession = 'claude-cli:wire';
   let tickets = [
     { id: 'tkt_seat_app', workspace: 'app', request: 'Fix <img src=x onerror=alert(1)>\nSecond request line\nThird request line\nFourth request line\nFifth request line', state: 'open', stage: 'build', hops: [{ stage: 'build', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_app', state: 'running', started: new Date().toISOString() }] },
     { id: 'tkt_seat_docs', workspace: 'documentation-reference-architecture', request: 'Document the API', state: 'open', stage: 'test', hops: [{ stage: 'test', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_docs', state: 'running', started: new Date().toISOString() }] },
@@ -63,6 +64,10 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
     const path = req.url.split('?')[0];
     if (req.method !== 'GET') {
       writes.push([req.method, path, text ? JSON.parse(text) : null]);
+      if (failAgentMessage && path === '/agents/anvil/inbox') {
+        res.writeHead(503, { 'content-type': 'application/json' });
+        return res.end('{"error":"simulated send failure"}');
+      }
       const del = /^\/sessions\/ses_dynamic_99\/inbox\/([^/]+)$/.exec(path);
       if (req.method === 'DELETE' && del) inbox = inbox.filter(x => x.id !== decodeURIComponent(del[1]));
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -86,7 +91,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
       '/agents/context': {
         data: [
           { agent: 'anvil', session_id: 'ses_anvil_1', tokens: 12_000, limit: 150_000, idle: false, last_at: new Date().toISOString() },
-          { agent: 'wire', session_id: 'claude-cli:wire', tokens: 8_000, limit: 150_000, idle: true, last_at: new Date().toISOString() },
+          { agent: 'wire', session_id: wireSession, tokens: 8_000, limit: 150_000, idle: true, last_at: new Date().toISOString() },
           { agent: 'fe-agent', session_id: 'ses_named_fe', tokens: 8_000, limit: 150_000, idle: false, last_at: new Date().toISOString() },
         ],
       },
@@ -161,10 +166,14 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
         ...(includeNewSessionMessage ? [{ id: 'item_session_new', type: 'assistant', text: 'A newer live reply.' }] : []),
         { id: 'item_session_hit', type: 'user', text: 'Full text read from the session by item_id.' },
       ] },
-      '/sessions/claude-cli%3Awire/messages': { data: [{ id: 'wire-session-text', type: 'assistant', text: 'Claude lane session.' }] },
       '/launches/lch_demo': { data: { id: 'lch_demo', text: 'Full request read from the launch record.' } },
       '/agents/human-supervisor/inbox': { session_id: 'ses_dynamic_99', data: inbox },
     };
+    if (path === '/sessions/claude-cli%3Awire/messages') routes[path] = { data: [{ id: 'wire-session-text', type: 'assistant', text: 'Claude lane session.' }] };
+    if (path === '/sessions/ses_wire_fail/messages' && failWireSession) {
+      res.writeHead(500, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'unknown gemini session agy:62377877-raw-driver-detail' }));
+    }
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify(routes[path] || { data: [] }));
   });
@@ -541,8 +550,20 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   includeNewSessionMessage = true;
   const firstLog = { scrollTop: 25, scrollHeight: 600, clientHeight: 100 };
   const refreshedLog = { scrollTop: 0, scrollHeight: 700, clientHeight: 100 };
+  const inspectorInput = {
+    value: 'half written message', selectionStart: 7, selectionEnd: 7,
+    dataset: { inspectorMessageInput: 'anvil' },
+    focus() { fakes.document.activeElement = this; },
+    setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
+  };
+  let currentInput = inspectorInput;
   let logQuery = 0;
-  get('insp-feed').querySelector = selector => selector === '.insp-session-log' ? (logQuery++ % 2 ? refreshedLog : firstLog) : null;
+  get('insp-feed').querySelector = selector => selector === '.insp-session-log'
+    ? (logQuery++ % 2 ? refreshedLog : firstLog)
+    : selector === '[data-inspector-message-input]' ? currentInput : null;
+  fakes.document.activeElement = inspectorInput;
+  on.input({ target: inspectorInput });
+  assert.equal(inspectorInput.value, 'half written message');
   const priorSessionReads = reads.filter(path => path === '/sessions/ses_anvil_1/messages').length;
   const realNow = Date.now;
   Date.now = () => realNow() + 6000;
@@ -552,6 +573,9 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   await waitFor(() => get('insp-feed').innerHTML.includes('A newer live reply.'));
   assert.ok(get('insp-feed').innerHTML.indexOf('Full text read from the session by item_id.') < get('insp-feed').innerHTML.indexOf('A newer live reply.'), 'newest conversation item is last');
   assert.equal(refreshedLog.scrollTop, 25, 'a live reply update preserves the reader position when they are scrolled up');
+  assert.equal(inspectorInput.value, 'half written message', 'new session messages preserve the draft');
+  assert.equal(inspectorInput.selectionStart, 7, 'new session messages preserve the cursor');
+  assert.equal(fakes.document.activeElement, inspectorInput, 'new session messages preserve focus');
   const msgForm = { dataset: { inspectorMessage: 'anvil' }, elements: { message: { value: 'Inspector message' } } };
   on.submit({ target: { closest: sel => sel === '[data-inspector-message]' ? msgForm : null }, preventDefault() {} });
   await waitFor(() => writes.some(([, path, body]) => path === '/agents/anvil/inbox' && body?.text === 'Inspector message'));
@@ -564,6 +588,27 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'po-agent' } } : null } });
   await waitFor(() => get('insp-feed').innerHTML.includes('No session is available'));
   assert.match(get('insp-feed').innerHTML, /data-inspector-message="po-agent"/);
+  wireSession = 'ses_wire_fail';
+  failWireSession = true;
+  const beforeWireRefresh = reads.length;
+  intervalFns[0]();
+  await waitFor(() => reads.length > beforeWireRefresh);
+  on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'wire' } } : null } });
+  await waitFor(() => get('insp-feed').innerHTML.includes('This session is unavailable.'));
+  assert.match(get('insp-feed').innerHTML, /<summary>Details<\/summary>/);
+  assert.match(get('insp-feed').innerHTML, /unknown gemini session agy:62377877-raw-driver-detail/);
+  failAgentMessage = true;
+  on.click({ target: { closest: sel => sel === '[data-agent]' ? { dataset: { agent: 'anvil' } } : null } });
+  const failedDraft = {
+    value: 'keep this after failure', selectionStart: 8, selectionEnd: 8,
+    dataset: { inspectorMessageInput: 'anvil' },
+  };
+  currentInput = failedDraft;
+  on.input({ target: failedDraft });
+  const failedForm = { dataset: { inspectorMessage: 'anvil' }, elements: { message: failedDraft } };
+  on.submit({ target: { closest: sel => sel === '[data-inspector-message]' ? failedForm : null }, preventDefault() {} });
+  await waitFor(() => get('insp-feed').innerHTML.includes('simulated send failure'));
+  assert.match(get('insp-feed').innerHTML, /keep this after failure/);
 
   tickets = tickets.map(t => t.id === 'tkt_seat_app' ? { ...t, state: 'done' }
     : t.id === 'tkt_seat_docs' ? { ...t, hops: [...t.hops, { stage: 'test', agent: 'pt', session_id: 'ses_docs_pt', state: 'running', started: new Date().toISOString() }] }

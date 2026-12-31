@@ -686,6 +686,10 @@ kbd {
 .insp-session-message.assistant { border-color: rgba(124, 58, 237, .35); }
 .insp-message-form { display: grid; gap: 7px; }
 .insp-message-form textarea { width: 100%; min-height: 56px; resize: vertical; color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px; font: inherit; }
+.insp-session-unavailable { color: var(--text-2); }
+.insp-session-unavailable details { margin-top: 6px; }
+.insp-session-unavailable pre { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.insp-send-error { margin: 0; color: var(--crit); }
 .action-disabled-reason { display: block; font-size: 10px; color: var(--text-3); }
 
 .kpi-grid {
