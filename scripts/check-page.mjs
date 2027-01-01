@@ -114,6 +114,9 @@ if (!chromePath) {
     }
     await command('Emulation.setDeviceMetricsOverride', { width: 1280, height: 680, deviceScaleFactor: 1, mobile: false });
     const opened = (await command('Runtime.evaluate', { expression: `(() => { document.querySelector('[data-view="topology"]')?.click(); document.querySelector('[data-topo-lens="circles"]')?.click(); const b=document.querySelector('#topo .circle-details'); b?.click(); const d=document.querySelector('#topo .circle-detail'); if(d){d.scrollTop=37; window.__circleScroll=d.scrollTop;} return {buttons:document.querySelectorAll('#topo .circle-details').length,open:!!d}; })()`, returnByValue: true })).result.value;
+    await command('Runtime.evaluate', { expression: `window.dispatchEvent(new Event('resize'))` });
+    await delay(150);
+    await command('Runtime.evaluate', { expression: `window.dispatchEvent(new Event('resize'))` });
     await delay(2300);
     const detailsReport = (await command('Runtime.evaluate', { expression: `(() => { const d=document.querySelector('#topo .circle-detail'); const open=!!d; const kept=open&&d.scrollTop===window.__circleScroll; document.querySelector('#topo')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); return {open,kept,closed:!document.querySelector('#topo .circle-detail')}; })()`, returnByValue: true })).result.value;
     console.log(`1280px circles details redraw: ${JSON.stringify(detailsReport)}`);
