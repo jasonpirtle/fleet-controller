@@ -993,3 +993,527 @@ export function curve(a, b, kind = 'ticket', { others = [], width = SIZE.width, 
   const n = v => Math.round(v * 10) / 10;
   return { d: `M${n(x1)} ${n(y1)}Q${n(cx)} ${n(cy)} ${n(x2)} ${n(y2)}` };
 }
+const STAGE_TO_COL = {
+  route: 'plan', plan: 'plan',
+  build: 'build',
+  test: 'test',
+  decide: 'accept', accept: 'accept',
+};
+const ORIGIN_LABELS = {
+  'claude-code-jay-session': { name: 'Jay CLI', job: 'Claude Code session', code: 'JC' },
+  'fleet-api': { name: 'fleet-api', job: 'system router', code: 'FA' },
+};
+const round1 = v => Math.round(v * 10) / 10;
+const effectiveCol = s => (s.seat && STAGE_TO_COL[String(s.stage || '').toLowerCase()]) || s.column || 'support';
+const nodeRank = n => {
+  if (n.human) return 0;
+  if (n.origin) return 1;
+  if (['failed', 'down'].includes(n.state)) return 0;
+  if (n.blocked || n.state === 'blocked' || n.state === 'stuck') return 1;
+  if (n.working || n.state === 'working') return 2;
+  if (n.seat && n.done) return 3;
+  if (n.state === 'idle') return 4;
+  return 5;
+};
+
+/**
+ * Column-stage network layout for Topology Constellation.
+ * Keeps each named agent once, includes active external origins and all 6h edges,
+ * minimizes crossings via barycenter ordering, and routes skip/back arcs around node cards.
+ */
+export function constellationLayout(list = [], tickets = [], links = [], { minWidth = 912, minHeight = 460, knownAgents = null } = {}) {
+  const widthFloor = Math.max(360, Math.round(minWidth || 912));
+  const heightFloor = Math.max(320, Math.round(minHeight || 460));
+  const phone = widthFloor < 640;
+
+  const baseNodes = new Map();
+  baseNodes.set(HUMAN, {
+    id: HUMAN, name: HUMAN_NAME, job: null, column: 'origin', state: 'you',
+    human: true, working: false, blocked: false,
+  });
+  for (const s of list) {
+    baseNodes.set(s.id, { ...s, column: effectiveCol(s) });
+  }
+
+  // Add non-station originators (e.g. Jay CLI, fleet-api) only when connected to a visible station.
+  const stationSet = new Set(list.map(s => s.id));
+  const suppressedAgents = knownAgents instanceof Set ? knownAgents : null;
+  for (const l of links) {
+    for (const [end, other] of [[l.from, l.to], [l.to, l.from]]) {
+      if (!end || baseNodes.has(end) || suppressedAgents?.has(end)) continue;
+      if (!other || !stationSet.has(other)) continue;
+      const meta = ORIGIN_LABELS[end] || { name: end, job: 'external', code: 'IO' };
+      baseNodes.set(end, {
+        id: end, name: meta.name, fullName: end, job: meta.job, code: meta.code || 'IO', column: 'origin',
+        state: 'origin', origin: true, working: false, blocked: false,
+      });
+    }
+  }
+
+  // Keep only edges between visible nodes (skipping self-loops).
+  const visibleEdges = links.filter(l => l.from && l.to && l.from !== l.to && baseNodes.has(l.from) && baseNodes.has(l.to));
+  const connected = new Set();
+  for (const e of visibleEdges) { connected.add(e.from); connected.add(e.to); }
+
+  const allStations = [...baseNodes.values()];
+  const denseIdleSplit = list.length > 16;
+  const flowNodesList = [];
+  const poolNodesList = [];
+  for (const n of allStations) {
+    const keepInFlow = !denseIdleSplit || n.human || n.origin || n.seat || n.working
+      || n.blocked || isTrouble(n.state) || connected.has(n.id);
+    if (keepInFlow) flowNodesList.push(n);
+    else poolNodesList.push(n);
+  }
+
+  const colDefs = [
+    { id: 'origin', name: 'Origin' },
+    ...COLUMNS.map(c => ({ id: c.id, name: c.name })),
+  ];
+  const activeCols = colDefs
+    .map(c => ({ ...c, items: flowNodesList.filter(n => n.column === c.id) }))
+    .filter(c => c.id === 'origin' || c.items.length > 0);
+  const colIndex = new Map(activeCols.map((c, idx) => [c.id, idx]));
+
+  // Adjacency for barycenter ordering.
+  const incoming = new Map(), outgoing = new Map();
+  for (const e of visibleEdges) {
+    if (!colIndex.has(baseNodes.get(e.from)?.column) || !colIndex.has(baseNodes.get(e.to)?.column)) continue;
+    (outgoing.get(e.from) || outgoing.set(e.from, []).get(e.from)).push(e.to);
+    (incoming.get(e.to) || incoming.set(e.to, []).get(e.to)).push(e.from);
+  }
+
+  // Initial deterministic order inside each column.
+  for (const col of activeCols) {
+    col.items.sort((a, b) => {
+      const ca = connected.has(a.id) ? 0 : 1, cb = connected.has(b.id) ? 0 : 1;
+      if (ca !== cb) return ca - cb;
+      const ra = nodeRank(a), rb = nodeRank(b);
+      if (ra !== rb) return ra - rb;
+      return String(a.name).localeCompare(String(b.name));
+    });
+  }
+
+  // 2-pass barycenter crossing reduction across columns.
+  const orderMap = () => {
+    const pos = new Map();
+    for (const col of activeCols) {
+      const len = Math.max(1, col.items.length);
+      col.items.forEach((n, i) => pos.set(n.id, (i + 0.5) / len));
+    }
+    return pos;
+  };
+  for (let pass = 0; pass < 2; pass += 1) {
+    let pos = orderMap();
+    for (let c = 1; c < activeCols.length; c += 1) {
+      const col = activeCols[c];
+      col.items.sort((a, b) => {
+        const na = (incoming.get(a.id) || []).filter(id => (colIndex.get(baseNodes.get(id)?.column) ?? 99) < c);
+        const nb = (incoming.get(b.id) || []).filter(id => (colIndex.get(baseNodes.get(id)?.column) ?? 99) < c);
+        const ba = na.length ? na.reduce((s, id) => s + (pos.get(id) ?? 0.5), 0) / na.length : (connected.has(a.id) ? 0.5 : 2 + nodeRank(a));
+        const bb = nb.length ? nb.reduce((s, id) => s + (pos.get(id) ?? 0.5), 0) / nb.length : (connected.has(b.id) ? 0.5 : 2 + nodeRank(b));
+        if (Math.abs(ba - bb) > 0.01) return ba - bb;
+        return nodeRank(a) - nodeRank(b) || String(a.name).localeCompare(String(b.name));
+      });
+    }
+    pos = orderMap();
+    for (let c = activeCols.length - 2; c >= 1; c -= 1) {
+      const col = activeCols[c];
+      col.items.sort((a, b) => {
+        const na = (outgoing.get(a.id) || []).filter(id => (colIndex.get(baseNodes.get(id)?.column) ?? -1) > c);
+        const nb = (outgoing.get(b.id) || []).filter(id => (colIndex.get(baseNodes.get(id)?.column) ?? -1) > c);
+        if (!na.length || !nb.length) return 0;
+        const ba = na.reduce((s, id) => s + (pos.get(id) ?? 0.5), 0) / na.length;
+        const bb = nb.reduce((s, id) => s + (pos.get(id) ?? 0.5), 0) / nb.length;
+        return ba - bb;
+      });
+    }
+  }
+
+  // Geometry sizing.
+  const padX = phone ? 14 : 18;
+  const headerH = 38;
+  const topPad = 24;
+  const nodeH = 62;
+  const nodeGapY = 18;
+  const originW = phone ? Math.min(280, widthFloor - padX * 2) : 122;
+  const stageW = phone ? Math.min(320, widthFloor - padX * 2) : 156;
+  const subGapX = 12;
+
+  const nodes = [];
+  const nodeMap = new Map();
+  const columns = [];
+  let width, flowBottom;
+
+  if (phone) {
+    // Vertical stacked stage flow for narrow viewports.
+    width = widthFloor;
+    let cursorY = 16;
+    for (const [ci, col] of activeCols.entries()) {
+      const colW = col.id === 'origin' ? originW : stageW;
+      const bandTop = cursorY;
+      cursorY += 28;
+      const perRow = Math.max(1, Math.floor((width - padX * 2 + subGapX) / (colW + subGapX)));
+      col.items.forEach((item, idx) => {
+        const row = Math.floor(idx / perRow), slot = idx % perRow;
+        const rowCount = Math.min(perRow, col.items.length - row * perRow);
+        const rowW = rowCount * colW + (rowCount - 1) * subGapX;
+        const x = (width - rowW) / 2 + slot * (colW + subGapX);
+        const y = cursorY + row * (nodeH + 14);
+        const placed = { ...item, x: round1(x), y: round1(y), w: colW, h: nodeH, colIdx: ci, subCol: slot };
+        nodes.push(placed);
+        nodeMap.set(placed.id, placed);
+      });
+      const rows = Math.max(1, Math.ceil(col.items.length / perRow));
+      cursorY += rows * nodeH + Math.max(0, rows - 1) * 14 + 18;
+      columns.push({ id: col.id, name: col.name, x: padX, y: bandTop, w: width - padX * 2, h: cursorY - bandTop - 8, count: col.items.length });
+    }
+    flowBottom = cursorY;
+  } else {
+    // Multi-column stage architecture.
+    for (const col of activeCols) {
+      col.cardW = col.id === 'origin' ? originW : stageW;
+      col.subCols = col.id === 'origin' ? 1 : Math.min(2, Math.max(1, Math.ceil(col.items.length / 6)));
+      col.colW = col.subCols * col.cardW + (col.subCols - 1) * subGapX;
+    }
+    const sumColW = activeCols.reduce((s, c) => s + c.colW, 0);
+    const minGap = 44;
+    const neededW = padX * 2 + sumColW + Math.max(0, activeCols.length - 1) * minGap;
+    width = Math.max(widthFloor, neededW);
+    const colGap = activeCols.length > 1
+      ? Math.min(72, (width - padX * 2 - sumColW) / (activeCols.length - 1))
+      : 0;
+    const usedW = sumColW + Math.max(0, activeCols.length - 1) * colGap;
+    let cursorX = Math.max(padX, (width - usedW) / 2);
+
+    const maxRows = Math.max(1, ...activeCols.map(c => Math.ceil(c.items.length / c.subCols)));
+    const tallestStack = maxRows * nodeH + Math.max(0, maxRows - 1) * nodeGapY;
+    const flowTop = topPad + headerH;
+    const extraBreath = maxRows <= 3 ? 28 : 10;
+    flowBottom = flowTop + tallestStack + extraBreath;
+
+    for (const [ci, col] of activeCols.entries()) {
+      const rows = Math.max(1, Math.ceil(col.items.length / col.subCols));
+      const stackH = rows * nodeH + Math.max(0, rows - 1) * nodeGapY;
+      // Bias slightly toward upper-third so Jay & top rows sit clearly above the fold.
+      const startY = flowTop + Math.max(0, (flowBottom - flowTop - stackH) * 0.32);
+      col.items.forEach((item, idx) => {
+        const sub = idx % col.subCols;
+        const row = Math.floor(idx / col.subCols);
+        const x = cursorX + sub * (col.cardW + subGapX);
+        const y = startY + row * (nodeH + nodeGapY);
+        const placed = { ...item, x: round1(x), y: round1(y), w: col.cardW, h: nodeH, colIdx: ci, subCol: sub };
+        nodes.push(placed);
+        nodeMap.set(placed.id, placed);
+      });
+      columns.push({
+        id: col.id, name: col.name, x: round1(cursorX), y: topPad, w: round1(col.colW),
+        h: round1(flowBottom - topPad + 10), count: col.items.length,
+      });
+      cursorX += col.colW + colGap;
+    }
+  }
+
+  // Place disconnected idle/benched pool below the main flow when dense (> 16 stations).
+  let poolTop = null;
+  let totalHeight = flowBottom + 24;
+  if (poolNodesList.length) {
+    poolNodesList.sort((a, b) => nodeRank(a) - nodeRank(b) || String(a.name).localeCompare(String(b.name)));
+    poolTop = Math.round(flowBottom + 26);
+    const poolCardW = phone ? Math.min(280, width - padX * 2) : 142;
+    const poolCardH = 44;
+    const poolGap = 10;
+    const perRow = Math.max(1, Math.floor((width - padX * 2 + poolGap) / (poolCardW + poolGap)));
+    const rowW = Math.min(perRow, poolNodesList.length) * poolCardW + Math.max(0, Math.min(perRow, poolNodesList.length) - 1) * poolGap;
+    const startX = Math.max(padX, (width - rowW) / 2);
+    poolNodesList.forEach((item, idx) => {
+      const r = Math.floor(idx / perRow), c = idx % perRow;
+      const x = startX + c * (poolCardW + poolGap);
+      const y = poolTop + 26 + r * (poolCardH + poolGap);
+      const placed = { ...item, x: round1(x), y: round1(y), w: poolCardW, h: poolCardH, pooled: true, colIdx: -1 };
+      nodes.push(placed);
+      nodeMap.set(placed.id, placed);
+    });
+    const poolRows = Math.ceil(poolNodesList.length / perRow);
+    totalHeight = poolTop + 26 + poolRows * poolCardH + Math.max(0, poolRows - 1) * poolGap + 24;
+  }
+
+  // Edge routing with port distribution & obstacle-free corridors.
+  const outPorts = new Map(), inPorts = new Map();
+  for (const e of visibleEdges) {
+    (outPorts.get(e.from) || outPorts.set(e.from, []).get(e.from)).push(e);
+    (inPorts.get(e.to) || inPorts.set(e.to, []).get(e.to)).push(e);
+  }
+  const sortPorts = (map, otherKey) => {
+    for (const [id, listForNode] of map) {
+      listForNode.sort((a, b) => {
+        const na = nodeMap.get(a[otherKey]), nb = nodeMap.get(b[otherKey]);
+        return ((na?.y ?? 0) - (nb?.y ?? 0)) || String(a.key).localeCompare(String(b.key));
+      });
+    }
+  };
+  sortPorts(outPorts, 'to');
+  sortPorts(inPorts, 'from');
+
+  const portY = (node, listForNode, edge) => {
+    const idx = listForNode.indexOf(edge), n = listForNode.length;
+    if (n <= 1) return node.y + node.h / 2;
+    const span = Math.min(node.h - 18, (n - 1) * 10);
+    return node.y + node.h / 2 - span / 2 + (idx / Math.max(1, n - 1)) * span;
+  };
+
+  const flowRects = nodes.filter(n => !n.pooled);
+  const hitsRect = (x1, x2, y, pad = 6, ignoreA = null, ignoreB = null) => {
+    const minX = Math.min(x1, x2), maxX = Math.max(x1, x2);
+    return flowRects.some(r => r !== ignoreA && r !== ignoreB && r.x < maxX && r.x + r.w > minX && y >= r.y - pad && y <= r.y + r.h + pad);
+  };
+
+  // Collect candidate Y corridors from top, bottom, and gaps between nodes.
+  const minFlowY = Math.min(...flowRects.map(r => r.y), topPad + headerH);
+  const maxFlowY = Math.max(...flowRects.map(r => r.y + r.h), flowBottom);
+  const candidateLanes = [];
+  for (let k = 0; k < 5; k += 1) candidateLanes.push(minFlowY - 14 - k * 12);
+  for (let k = 0; k < 5; k += 1) candidateLanes.push(maxFlowY + 14 + k * 12);
+  const yEdges = [...new Set(flowRects.flatMap(r => [r.y, r.y + r.h]))].sort((a, b) => a - b);
+  for (let i = 0; i < yEdges.length - 1; i += 1) {
+    if (yEdges[i + 1] - yEdges[i] >= 14) candidateLanes.push((yEdges[i] + yEdges[i + 1]) / 2);
+  }
+  const laneUses = new Map();
+  const pairOffset = new Map();
+  let minYSeen = 8, maxYSeen = totalHeight;
+
+  const edges = visibleEdges.map(e => {
+    const a = nodeMap.get(e.from), b = nodeMap.get(e.to);
+    const y1 = round1(portY(a, outPorts.get(e.from) || [e], e));
+    const y2 = round1(portY(b, inPorts.get(e.to) || [e], e));
+    const pairKey = [e.from, e.to].sort().join('<>');
+    const pIdx = pairOffset.get(pairKey) || 0;
+    pairOffset.set(pairKey, pIdx + 1);
+    const bowBias = pIdx === 0 ? 0 : (pIdx % 2 ? 1 : -1) * Math.ceil(pIdx / 2) * 16;
+
+    let d, labelX, labelY;
+    if (phone) {
+      const sideX = (a.colIdx <= b.colIdx ? a.x + a.w : a.x);
+      const x1 = round1(a.x + a.w), x2 = round1(b.x);
+      if (Math.abs(a.y - b.y) < 4) {
+        const cx = round1((a.x + a.w / 2 + b.x + b.w / 2) / 2);
+        const arcY = round1(a.y - 16 - pIdx * 10);
+        d = `M${round1(a.x + a.w / 2)} ${a.y}Q${cx} ${arcY} ${round1(b.x + b.w / 2)} ${b.y}`;
+        labelX = cx; labelY = arcY;
+      } else {
+        const laneX = round1(Math.min(width - 10, sideX + 18 + pIdx * 10));
+        d = `M${x1} ${y1}C${laneX} ${y1} ${laneX} ${y2} ${x2 === x1 ? x1 : b.x + b.w} ${y2}`;
+        labelX = laneX; labelY = round1((y1 + y2) / 2);
+      }
+    } else if (a.colIdx === b.colIdx) {
+      // Same-column connection: smooth loop on the right gutter of that column.
+      const x1 = round1(a.x + a.w), x2 = round1(b.x + b.w);
+      const loopX = round1(Math.max(x1, x2) + 24 + pIdx * 14);
+      d = `M${x1} ${y1}C${loopX} ${y1} ${loopX} ${y2} ${x2} ${y2}`;
+      labelX = round1(0.125 * x1 + 0.75 * loopX + 0.125 * x2);
+      labelY = round1((y1 + y2) / 2);
+    } else if (b.colIdx === a.colIdx + 1 && !e.sentBack) {
+      // Adjacent forward stage: direct S-curve from right port to left port.
+      const x1 = round1(a.x + a.w), x2 = round1(b.x);
+      const dx = Math.max(24, x2 - x1);
+      const cy1 = round1(y1 + bowBias), cy2 = round1(y2 + bowBias);
+      const cx1 = round1(x1 + dx * 0.48), cx2 = round1(x2 - dx * 0.48);
+      d = `M${x1} ${y1}C${cx1} ${cy1} ${cx2} ${cy2} ${x2} ${y2}`;
+      labelX = round1((x1 + x2) / 2);
+      labelY = round1(0.125 * y1 + 0.375 * cy1 + 0.375 * cy2 + 0.125 * y2);
+    } else if (b.colIdx === a.colIdx - 1 && !e.sentBack) {
+      // Adjacent backward stage (non-sentBack message): crisp S-curve across the shared gutter.
+      const x1 = round1(a.x), x2 = round1(b.x + b.w);
+      const dx = Math.max(24, x1 - x2);
+      const cy1 = round1(y1 + bowBias), cy2 = round1(y2 + bowBias);
+      const cx1 = round1(x1 - dx * 0.48), cx2 = round1(x2 + dx * 0.48);
+      d = `M${x1} ${y1}C${cx1} ${cy1} ${cx2} ${cy2} ${x2} ${y2}`;
+      labelX = round1((x1 + x2) / 2);
+      labelY = round1(0.125 * y1 + 0.375 * cy1 + 0.375 * cy2 + 0.125 * y2);
+    } else {
+      // Multi-column skip, or sent-back rework arc: exit sideways into empty gutter, glide along clear corridor, enter horizontally.
+      const forward = b.colIdx > a.colIdx;
+      const x1 = round1(forward ? a.x + a.w : a.x);
+      const x2 = round1(forward ? b.x : b.x + b.w);
+      const gx1 = round1(forward ? x1 + 18 : x1 - 18);
+      const gx2 = round1(forward ? x2 - 18 : x2 + 18);
+      const midY = (y1 + y2) / 2;
+      const preferTop = e.sentBack || !forward;
+      const outerOnly = !forward || e.sentBack;
+      const poolLanes = outerOnly ? candidateLanes.filter(l => l < minFlowY || l > maxFlowY) : candidateLanes;
+
+      let bestLane = poolLanes[0] ?? minFlowY - 18, bestScore = Infinity;
+      for (const rawLane of poolLanes) {
+        const used = laneUses.get(Math.round(rawLane)) || 0;
+        const lane = rawLane + (rawLane < minFlowY ? -used * 11 : rawLane > maxFlowY ? used * 11 : (used % 2 ? 1 : -1) * Math.ceil(used / 2) * 6);
+        if (hitsRect(gx1, gx2, lane, 8, a, b)) continue;
+        const topBonus = preferTop && lane < minFlowY ? -80 : 0;
+        const score = Math.abs(lane - midY) + used * 34 + topBonus + (lane < 12 ? 600 : 0);
+        if (score < bestScore) { bestScore = score; bestLane = lane; }
+      }
+      const keyInt = Math.round(bestLane);
+      laneUses.set(keyInt, (laneUses.get(keyInt) || 0) + 1);
+      const laneY = round1(bestLane);
+      minYSeen = Math.min(minYSeen, laneY - 12);
+      maxYSeen = Math.max(maxYSeen, laneY + 12);
+
+      const dir1 = forward ? 1 : -1;
+      const corner1 = round1(gx1 + dir1 * 12);
+      const corner2 = round1(gx2 - dir1 * 12);
+      const dy1 = Math.abs(laneY - y1), dy2 = Math.abs(laneY - y2);
+      if (dy1 < 10 && dy2 < 10 && Math.abs(gx2 - gx1) > 40) {
+        d = `M${x1} ${y1}C${gx1} ${y1} ${gx1} ${laneY} ${corner1} ${laneY}L${corner2} ${laneY}C${gx2} ${laneY} ${gx2} ${y2} ${x2} ${y2}`;
+      } else {
+        const vIn1 = round1(y1 + Math.sign(laneY - y1 || -1) * Math.min(12, dy1 * 0.45));
+        const vOut1 = round1(laneY - Math.sign(laneY - y1 || -1) * Math.min(12, dy1 * 0.45));
+        const vIn2 = round1(laneY + Math.sign(y2 - laneY || 1) * Math.min(12, dy2 * 0.45));
+        const vOut2 = round1(y2 - Math.sign(y2 - laneY || 1) * Math.min(12, dy2 * 0.45));
+        d = `M${x1} ${y1}Q${gx1} ${y1} ${gx1} ${vIn1}L${gx1} ${vOut1}Q${gx1} ${laneY} ${corner1} ${laneY}`
+          + `L${corner2} ${laneY}Q${gx2} ${laneY} ${gx2} ${vIn2}L${gx2} ${vOut2}Q${gx2} ${y2} ${x2} ${y2}`;
+      }
+      labelX = round1((gx1 + gx2) / 2);
+      labelY = laneY;
+    }
+    return { ...e, d, labelX, labelY };
+  });
+
+  // Shift downward if upper arcs needed negative Y space so nothing clips at top edge.
+  const shiftY = minYSeen < 10 ? Math.ceil(10 - minYSeen) : 0;
+  if (shiftY > 0) {
+    for (const n of nodes) n.y = round1(n.y + shiftY);
+    for (const c of columns) c.y = round1(c.y + shiftY);
+    if (poolTop !== null) poolTop += shiftY;
+    for (const e of edges) {
+      e.labelY = round1(e.labelY + shiftY);
+      e.d = e.d.replace(/([MCLQ])([-\d.]+)\s+([-\d.]+)(?:\s+([-\d.]+)\s+([-\d.]+))?(?:\s+([-\d.]+)\s+([-\d.]+))?/g,
+        (_, cmd, x1, y1, x2, y2, x3, y3) => {
+          const pts = [`${x1} ${round1(Number(y1) + shiftY)}`];
+          if (x2 !== undefined) pts.push(`${x2} ${round1(Number(y2) + shiftY)}`);
+          if (x3 !== undefined) pts.push(`${x3} ${round1(Number(y3) + shiftY)}`);
+          return `${cmd}${pts.join(' ')}`;
+        });
+    }
+    totalHeight += shiftY;
+  }
+  const height = Math.max(heightFloor, Math.ceil(Math.max(totalHeight, maxYSeen + shiftY + 18)));
+
+  // Active ticket summaries for quick ticket-path highlighting.
+  const ticketSummaries = (tickets || [])
+    .filter(t => ['open', 'blocked'].includes(t.state) || list.some(s => s.seat && s.ticket === String(t.id)))
+    .sort((a, b) => Number(b.state === 'blocked') - Number(a.state === 'blocked') || Number(['open', 'blocked'].includes(b.state)) - Number(['open', 'blocked'].includes(a.state)) || ms(b.hops?.at(-1)?.started || 0) - ms(a.hops?.at(-1)?.started || 0))
+    .map(t => ({
+      id: String(t.id),
+      workspace: t.workspace || 'Unknown project',
+      request: firstLine(t.request || t.id),
+      state: t.state,
+      stage: t.stage || t.hops?.at(-1)?.stage || '',
+      error: t.error ? firstLine(t.error) : '',
+      currentAgent: t.hops?.at(-1)?.agent || null,
+    }));
+
+  return {
+    nodes, edges, columns, tickets: ticketSummaries,
+    width: Math.round(width), height,
+    poolTop, poolCount: poolNodesList.length,
+    phone,
+  };
+}
+
+/**
+ * Pure data model for the Pipelines lens: ticket hop sequences, send-back loops,
+ * unattached active agents, and recent direct messages.
+ */
+export function pipelineModel(list = [], tickets = [], links = [], detailLinks = [], now = Date.now()) {
+  const byId = new Map(list.map(s => [s.id, s]));
+  const seatFor = (ticketId, agent) => list.find(s => s.seat && s.ticket === String(ticketId) && s.name === agent) || byId.get(agent) || null;
+  const linkBy = new Map();
+  for (const l of detailLinks || links) {
+    if (l.kind === 'ticket' && l.ticket) {
+      linkBy.set(`${l.ticket}:${l.agentFrom || l.from}>${l.agentTo || l.to}`, l);
+      linkBy.set(`${l.ticket}:${l.from}>${l.to}`, l);
+    }
+  }
+
+  const visibleTickets = (tickets || [])
+    .filter(t => ['open', 'blocked'].includes(t.state) || list.some(s => s.seat && s.ticket === String(t.id)))
+    .sort((a, b) => Number(b.state === 'blocked') - Number(a.state === 'blocked')
+      || Number(['open', 'blocked'].includes(b.state)) - Number(['open', 'blocked'].includes(a.state))
+      || ms(b.hops?.at(-1)?.started || 0) - ms(a.hops?.at(-1)?.started || 0));
+
+  const onTicketIds = new Set();
+  const tracks = visibleTickets.map(t => {
+    const sender = t.from || HUMAN;
+    const hops = t.hops || [];
+    const steps = [{
+      id: sender === HUMAN || !byId.has(sender) ? HUMAN : sender,
+      rawId: sender,
+      name: sender === HUMAN ? HUMAN_NAME : (ORIGIN_LABELS[sender]?.name || sender),
+      job: sender === HUMAN ? null : (ORIGIN_LABELS[sender]?.job || byId.get(sender)?.job || null),
+      stage: 'origin',
+      col: 'origin',
+      state: 'done',
+      human: sender === HUMAN || sender === 'claude-code-jay-session',
+      at: ms(hops[0]?.started || t.created_at || 0),
+    }];
+    const seen = new Map([[sender, 0]]);
+    let prevRaw = sender;
+    let prevId = steps[0].id;
+    for (let i = 0; i < hops.length; i += 1) {
+      const hop = hops[i];
+      const station = seatFor(t.id, hop.agent);
+      const id = station?.id || hop.agent;
+      if (station) onTicketIds.add(station.id);
+      onTicketIds.add(hop.agent);
+      const sentBack = seen.has(hop.agent);
+      const isLast = i === hops.length - 1;
+      const isRunning = isLast && t.state === 'open' && hop.state === 'running';
+      const isBlocked = isLast && t.state === 'blocked';
+      const link = linkBy.get(`${t.id}:${prevRaw}>${hop.agent}`) || linkBy.get(`${t.id}:${prevId}>${id}`) || null;
+      steps.push({
+        id,
+        rawId: hop.agent,
+        name: station?.name || hop.agent,
+        job: station?.job || jobOf(hop.agent),
+        stage: hop.stage || t.stage || '',
+        col: STAGE_TO_COL[String(hop.stage || '').toLowerCase()] || station?.column || 'support',
+        state: isBlocked ? 'blocked' : isRunning ? 'working' : hop.state || 'done',
+        working: isRunning,
+        blocked: isBlocked,
+        sentBack,
+        returnFromIdx: sentBack ? seen.get(hop.agent) : null,
+        handoffKey: link?.key || (i === 0 ? `${HUMAN}>${id}>ticket>${t.id}` : null),
+        at: ms(hop.started || 0),
+        model: hop.model || station?.model || null,
+        station,
+      });
+      seen.set(hop.agent, steps.length - 1);
+      prevRaw = hop.agent;
+      prevId = id;
+    }
+    const lastAt = ms(hops.at(-1)?.started || t.updated_at || 0);
+    return {
+      id: String(t.id),
+      workspace: t.workspace || 'Unknown project',
+      request: String(t.request || t.id),
+      state: t.state,
+      stage: t.stage || hops.at(-1)?.stage || '',
+      error: t.error ? String(t.error) : '',
+      lastAt,
+      age: lastAt ? ago(lastAt, now) : '',
+      steps,
+    };
+  });
+
+  const unattached = list.filter(s => !s.seat && !onTicketIds.has(s.id) && (s.working || isTrouble(s.state)));
+  const directMessages = links
+    .filter(l => l.kind === 'message')
+    .sort((a, b) => b.at - a.at)
+    .map(l => ({
+      ...l,
+      fromName: l.from === HUMAN ? HUMAN_NAME : (byId.get(l.from)?.name || ORIGIN_LABELS[l.from]?.name || l.from),
+      toName: l.to === HUMAN ? HUMAN_NAME : (byId.get(l.to)?.name || ORIGIN_LABELS[l.to]?.name || l.to),
+      age: l.at ? ago(l.at, now) : '',
+    }));
+
+  return { tracks, unattached, directMessages };
+}
