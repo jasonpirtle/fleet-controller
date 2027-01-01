@@ -702,7 +702,7 @@ function renderConstellation(canvas, topologyAll, topoTickets, rawLinks, now) {
   topoMeta = { nodes: nodeMeta, edges: edgeMeta, adj, ticketEdges: new Map() };
   view.topoEdges = L.edges;
 
-  put(canvas, `<svg viewBox="0 0 ${L.width} ${L.height}" id="topoSvg" width="${svgW}" height="${svgH}" role="group" aria-label="Fleet topology constellation"><defs>${edgeDefs}${clipDefs.join('')}</defs>${colBands}${poolHeader}<g id="edges">${renderedEdges.map(e => e.html).join('')}</g><g id="nodes">${renderedNodes}</g></svg>`);
+  put(canvas, `<svg viewBox="0 0 ${L.width} ${L.height}" id="topoSvg" class="topo-constellation" width="${svgW}" height="${svgH}" role="group" aria-label="Fleet topology constellation"><defs>${edgeDefs}${clipDefs.join('')}</defs>${colBands}${poolHeader}<g id="edges">${renderedEdges.map(e => e.html).join('')}</g><g id="nodes">${renderedNodes}</g></svg>`);
 
   // Compact HUD: inline mini key + live fleet stats + zoom controls.
   const hud = $('topo-hud');

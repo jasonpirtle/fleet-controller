@@ -121,6 +121,17 @@ test('topology movement stops for reduced-motion preferences', () => {
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.t-edge\.dash\s*\{\s*animation:\s*none/);
 });
 
+test('Map keeps its original shared typography and key geometry when constellation styles are present', () => {
+  assert.match(rule('.chip'), /font-size:\s*11\.5px/);
+  assert.match(rule('.t-branch-meta, .t-group-title'), /font-size:\s*12px/);
+  assert.match(css, /^\.t-comm-key\s*\{[^}]*font-size:\s*12px/m);
+  assert.match(rule('.t-comm-item'), /gap:\s*7px/);
+  assert.match(rule('.t-comm-item i'), /width:\s*24px/);
+  assert.match(rule('.t-working-ring'), /stroke-width:\s*1\.5/);
+  assert.match(rule('.t-selection-ring'), /stroke-width:\s*2/);
+  assert.match(rule('.t-alert-text'), /font-size:\s*12px/);
+});
+
 test('ticket-seat actions and inspector grids shrink without repeating disabled reasons', () => {
   assert.match(rule('.inspector'), /grid-template-columns:\s*minmax\(0,\s*1fr\)/);
   assert.match(rule('.action-grid'), /repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
