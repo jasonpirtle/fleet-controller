@@ -96,11 +96,22 @@ if (!chromePath) {
             }
           }
           const report = { view: document.querySelector('[data-topo-lens="${view}"]')?.textContent || 'missing', sideways: document.documentElement.scrollWidth > innerWidth, clipped, overlaps, errors: window.__pageErrors||[] };
-          if (${JSON.stringify(view)} === 'circles' && ${width} === 1280) {
-            const heads=[...document.querySelectorAll('#topo .circle-head > span')], steps=[...document.querySelectorAll('#topo .circle-row .circle-step')].slice(0,5);
-            report.headingOffsets=heads.slice(1,6).map((head,i)=>Math.round(Math.abs(head.getBoundingClientRect().left+head.getBoundingClientRect().width/2-steps[i].getBoundingClientRect().left-steps[i].getBoundingClientRect().width/2)));
-            report.mergedRows=document.querySelectorAll('#topo .circle-section + .circle-row').length;
-            if(report.headingOffsets.length!==5||report.headingOffsets.some(n=>n>4)||report.mergedRows<1) report.circleFailure=true;
+          if (${JSON.stringify(view)} === 'circles') {
+            const rows=[...document.querySelectorAll('#topo .circle-row')];
+            report.circleRows=rows.map(row=>{
+              const steps=[...row.querySelectorAll('.circle-step')], centers=steps.map(step=>{const r=step.querySelector('i').getBoundingClientRect();return r.top+r.height/2;});
+              const lines=steps.slice(1).map((step,i)=>{const r=step.getBoundingClientRect(), icon=step.querySelector('i').getBoundingClientRect(), style=getComputedStyle(step,'::before');return Math.abs((r.top+parseFloat(style.top)+1)-(icon.top+icon.height/2));});
+              return {id:row.dataset.circleRow,centerOffsets:centers.map(y=>Math.round(Math.abs(y-centers[0])*10)/10),lineOffsets:lines.map(y=>Math.round(y*10)/10),hasRetry:!!row.querySelector('.circle-problem')};
+            });
+            const retry=report.circleRows.find(row=>row.id==='tkt_sample_problems');
+            report.retryRow=retry;
+            if(!retry?.hasRetry||report.circleRows.some(row=>row.centerOffsets.length!==5||row.centerOffsets.some(n=>n>2)||row.lineOffsets.some(n=>n>2))) report.circleFailure=true;
+            if (${width} === 1280) {
+              const heads=[...document.querySelectorAll('#topo .circle-head > span')], steps=[...rows[0]?.querySelectorAll('.circle-step') || []].slice(0,5);
+              report.headingOffsets=heads.slice(1,6).map((head,i)=>Math.round(Math.abs(head.getBoundingClientRect().left+head.getBoundingClientRect().width/2-steps[i].getBoundingClientRect().left-steps[i].getBoundingClientRect().width/2)));
+              report.mergedRows=document.querySelectorAll('#topo .circle-section + .circle-row').length;
+              if(report.headingOffsets.length!==5||report.headingOffsets.some(n=>n>4)||report.mergedRows<1) report.circleFailure=true;
+            }
           }
           return report;
         })()`;
