@@ -28,10 +28,10 @@ export function flow(ticket) {
   steps[now] ||= { who: '', from: timestamp(ticket.created), ms: 0, rounds: 1, state: 'wait' };
   if (ticket.state === 'open') steps[now].state = last?.state === 'running' ? 'live' : 'wait';
   if (ticket.state === 'blocked') steps[now].state = 'blocked';
-  if (ticket.state === 'done') steps.merged = { who: '', state: 'merged', from: timestamp(ticket.finished_at || ticket.finished || ticket.updated_at) };
-  return { id: String(ticket.id || ''), title: escTitle(ticket.request), project: ticket.workspace || 'no project', state: ticket.state, now, steps, tries, trouble: trouble(tries), text: String(ticket.request || ''), why: ticket.state === 'blocked' ? ticket.error || 'no reason recorded' : '', from: timestamp(ticket.created || ticket.created_at || last?.started), at: timestamp(ticket.finished_at || ticket.updated_at || last?.finished || last?.started) };
+  if (ticket.state === 'done') steps.merged = { who: '', state: 'merged', from: timestamp(ticket.finished || ticket.updated || last?.finished) };
+  return { id: String(ticket.id || ''), title: escTitle(ticket.request), project: ticket.workspace || 'no project', state: ticket.state, now, steps, tries, trouble: trouble(tries), text: String(ticket.request || ''), why: ticket.state === 'blocked' ? ticket.error || 'no reason recorded' : '', from: timestamp(ticket.created || ticket.created_at || last?.started), at: timestamp(ticket.finished || ticket.updated || last?.finished || last?.started) };
 }
 export function flows(tickets, now = Date.now()) {
-  return (tickets || []).filter(t => t.state !== 'cancelled' && (t.state !== 'done' || now - timestamp(t.finished_at || t.updated_at) < 6 * 3600_000))
+  return (tickets || []).filter(t => t.state !== 'cancelled' && (t.state !== 'done' || now - timestamp(t.finished || t.updated) < 6 * 3600_000))
     .map(flow).sort((a, b) => ({ blocked: 0, open: 1, done: 2 }[a.state] ?? 3) - ({ blocked: 0, open: 1, done: 2 }[b.state] ?? 3) || b.at - a.at);
 }
