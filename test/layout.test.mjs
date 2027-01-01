@@ -12,6 +12,10 @@ const rule = (selector, source = css) => {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return source.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))?.[1] || '';
 };
+const lastRule = selector => {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return [...css.matchAll(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`, 'g'))].at(-1)?.[1] || '';
+};
 const media = query => {
   const start = css.indexOf(`@media ${query} {`);
   if (start < 0) return '';
@@ -85,6 +89,27 @@ test('topology labels and agent typography are large enough for the enlarged cir
   assert.match(rule('.t-circle-name'), /font-size:\s*clamp\(12px,/);
   assert.match(rule('.t-circle-status'), /font-size:\s*clamp\(12px,/);
   assert.match(rule('.t-circle .t-initials'), /clamp\(16px,/);
+  assert.match(lastRule('.t-card-name'), /font-size:\s*13\.5px/);
+  assert.match(lastRule('.t-card-sub, .t-micro, .t-ctx-pct'), /font-size:\s*12\.5px/);
+  assert.match(lastRule('.pipe-request'), /font-size:\s*15px/);
+  assert.match(lastRule('.pipe-step-name'), /font-size:\s*14\.5px/);
+});
+
+test('topology lens switch is keyboard-operable, remembers only known views, and Fit preserves readable scale', () => {
+  assert.match(html, /id="topo-lens"/);
+  assert.match(controller, /const savedTopoLayout = localStorage\.getItem\('fleet-controller-topo-layout'\)/);
+  assert.match(controller, /\['map', 'pipelines', 'constellation'\]\.includes\(savedTopoLayout\).*'map'/);
+  assert.match(controller, /localStorage\.setItem\('fleet-controller-topo-layout', topoLayout\)/);
+  assert.match(controller, /data-topo-lens="map"/);
+  assert.match(controller, /data-topo-lens="pipelines"/);
+  assert.match(controller, /data-topo-lens="constellation"/);
+  assert.match(controller, /Math\.max\(0\.9, Math\.min\(1, availW \/ L\.width\)\)/);
+  assert.match(controller, /data-topo-zoom/);
+  assert.match(css, /\.pipe-view\s*\{[^}]*width:\s*100%[^}]*max-width:\s*1060px/);
+  assert.match(css, /@media \(max-width: 560px\)[\s\S]*?\.pipe-msg-row\s*\{\s*grid-template-columns:\s*auto minmax\(0,\s*1fr\)/);
+  assert.match(controller, /if \(controllerMeta\.readOnly && !SAMPLE\)[\s\S]*?Read-only mode/);
+  assert.match(controller, /r = SAMPLE \? \{ ok: true, body: \{\}, sample: true \} : await A\.send\(q\)/);
+  assert.match(controller, /A\.continueTicket\(id, \{ note, agent \}\)/);
 });
 
 test('topology reserves a stable scrollbar gutter', () => {

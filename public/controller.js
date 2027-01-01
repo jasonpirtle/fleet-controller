@@ -3,7 +3,6 @@ import * as A from './controller-actions.js';
 import { createAssistant, renderInspectorMessages } from './controller-assistant.js';
 import { ask } from './controller-dialog.js';
 import { COLUMNS, COMM_COLORS, HEALTH, HUMAN, HUMAN_NAME, STAGE_COLORS, active, ago, circleLayout, compact, constellationLayout, fixHint, incidents, lines, moves, needs, parseInboxItem, pipelineModel, stations, until } from './controller-map.js';
-
 const $ = id => document.getElementById(id);
 const clock = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 let SAMPLE = new URLSearchParams(location.search).has('sample');
@@ -554,9 +553,9 @@ function renderConstellation(canvas, topologyAll, topoTickets, rawLinks, now) {
 
     nodeMeta.set(n.id, { node: n, ...det });
 
-    const avR = n.pooled ? 11 : 14;
-    const avX = n.x + (n.pooled ? 19 : 23);
-    const avY = n.y + (n.pooled ? 21 : 26);
+    const avR = n.pooled ? 11 : 10;
+    const avX = n.x + 19;
+    const avY = n.y + (n.pooled ? 23 : 21);
     const hasPic = !n.human && !n.origin && picture(n.avatar);
     let avatarContent = '';
     if (hasPic) {
@@ -578,18 +577,20 @@ function renderConstellation(canvas, topologyAll, topoTickets, rawLinks, now) {
       alertMark = `<g class="t-alert-group" aria-hidden="true"><path class="t-alert-mark${toneCls}" d="M${n.x + n.w - 11} ${n.y - 6}l8 14h-16z"/><text class="t-alert-text" x="${n.x + n.w - 11}" y="${n.y + 6}">!</text></g>`;
     }
 
-    const textX = avX + avR + 8;
-    const titleY = n.y + (n.pooled ? 18 : 21);
-    const subY = n.y + (n.pooled ? 31 : 34);
+    const textX = avX + avR + 4;
+    const subX = n.pooled ? textX : n.x + 11;
+    const titleY = n.y + (n.pooled ? 20 : 26);
+    const subY = n.y + (n.pooled ? 37 : 48);
     const hasTopPills = !n.human && !n.origin && !n.pooled && ((n.queuedCount > 0) || (n.activeCount > 1));
-    const maxNameChars = n.human ? 12 : n.pooled ? 14 : hasTopPills ? 11 : 15;
+    const maxNameChars = Math.floor((n.x + n.w - 2 - textX) / 8);
+    const maxSubChars = Math.floor((n.x + n.w - 8 - subX - (hasTopPills ? 52 : 0)) / 6.6);
     const displayName = n.human ? HUMAN_NAME : clip(n.name, maxNameChars);
 
     // Subtitle: role job or ticket workspace · stage.
     const subText = n.human ? (jayWaiting ? `${jayWaiting} waiting` : 'Requests')
-      : n.origin ? (n.job || 'origin')
-      : n.seat ? `${clip(n.workspace, 13)} · ${clip(n.stage, 6)}`
-      : clip(n.job || modelOf(n), 17);
+      : n.origin ? clip(n.job || 'origin', maxSubChars)
+      : n.seat ? `${clip(n.workspace, Math.max(4, maxSubChars - 9))} · ${clip(n.stage, 6)}`
+      : clip(n.job || modelOf(n), maxSubChars);
 
     // Right-side micro pills (queued/active) & context %.
     let badgeHtml = '';
@@ -599,9 +600,9 @@ function renderConstellation(canvas, topologyAll, topoTickets, rawLinks, now) {
       if (n.activeCount > 1) pillsOut.push({ txt: `${n.activeCount}×`, cls: 'info' });
       let px = n.x + n.w - 8;
       for (const p of pillsOut.reverse()) {
-        const pw = Math.max(20, p.txt.length * 6 + 8);
+        const pw = Math.max(22, p.txt.length * 7 + 8);
         px -= pw;
-        badgeHtml += `<g class="t-mini-pill ${p.cls}" aria-hidden="true"><rect x="${px}" y="${n.y + 8}" width="${pw}" height="14" rx="7"/><text x="${px + pw / 2}" y="${n.y + 18}">${h(p.txt)}</text></g>`;
+        badgeHtml += `<g class="t-mini-pill ${p.cls}" aria-hidden="true"><rect x="${px}" y="${n.y + 35}" width="${pw}" height="17" rx="8.5"/><text x="${px + pw / 2}" y="${n.y + 47.5}">${h(p.txt)}</text></g>`;
         px -= 4;
       }
     }
@@ -612,7 +613,7 @@ function renderConstellation(canvas, topologyAll, topoTickets, rawLinks, now) {
     if (!n.pooled) {
       const barW = n.w - 16;
       const barY = n.y + n.h - 6;
-      const microLimit = det.pct === null ? 21 : 16;
+      const microLimit = Math.floor((n.w - 18 - (det.pct === null ? 0 : 36)) / 6.4);
       let microTxt = '';
       let microCls = 't-micro';
       if (n.human) {
@@ -629,14 +630,14 @@ function renderConstellation(canvas, topologyAll, topoTickets, rawLinks, now) {
         microTxt = clip(n.nowDoing.label, microLimit);
         microCls += ' info';
       } else if (n.seat && n.done) {
-        microTxt = `Done · ${clip(n.ticket, 14)}`;
+        microTxt = `Done · ${clip(n.ticket, Math.max(4, microLimit - 7))}`;
       } else if (n.state === 'benched') {
         microTxt = 'Benched';
       } else {
-        microTxt = `Idle · ${clip(ago(n.activityAt || n.lastAt, now), 12)}`;
+        microTxt = clip(`Idle ${ago(n.activityAt || n.lastAt, now).replace(/ ago$/, '')}`, microLimit);
       }
-      const pctLabel = det.pct !== null ? `<text class="t-ctx-pct${det.pct >= 100 ? ' crit' : det.pct >= 80 ? ' warn' : ''}" x="${n.x + n.w - 8}" y="${n.y + 49}" text-anchor="end">${det.pct}%</text>` : '';
-      microHtml = `<text class="${microCls}" x="${n.x + 10}" y="${n.y + 49}">${h(microTxt)}</text>${pctLabel}`;
+      const pctLabel = det.pct !== null ? `<text class="t-ctx-pct${det.pct >= 100 ? ' crit' : det.pct >= 80 ? ' warn' : ''}" x="${n.x + n.w - 8}" y="${n.y + 69}" text-anchor="end">${det.pct}%</text>` : '';
+      microHtml = `<text class="${microCls}" x="${n.x + 11}" y="${n.y + 69}">${h(microTxt)}</text>${pctLabel}`;
       if (det.pct !== null) {
         const fillW = Math.max(3, roundSvg(barW * Math.min(100, det.pct) / 100));
         const fillColor = det.pct >= 100 ? '#ef4444' : det.pct >= 80 ? '#f59e0b' : '#6366f1';
@@ -664,15 +665,14 @@ function renderConstellation(canvas, topologyAll, topoTickets, rawLinks, now) {
       ${workRing}<circle class="t-av-circle" cx="${avX}" cy="${avY}" r="${avR}"/>
       ${avatarContent}
       <text class="t-card-name" x="${textX}" y="${titleY}">${h(displayName)}</text>
-      <text class="t-card-sub${n.human && jayWaiting ? ' warn' : ''}" x="${textX}" y="${subY}">${h(subText)}</text>
+      <text class="t-card-sub${n.human && jayWaiting ? ' warn' : ''}" x="${subX}" y="${subY}">${h(subText)}</text>
       ${badgeHtml}${microHtml}${ctxBarHtml}${alertMark}
     </g>`;
   }).join('');
 
-  // Scale SVG attributes to fit cleanly inside the 1280x680 viewport when Zoom = Fit.
+  // Fit means the full width. Extra rows scroll down, so the letters never shrink to make room.
   const availW = Math.max(360, minW - 6);
-  const availH = Math.max(300, (canvas.clientHeight || box.height || 480) - 6);
-  const fitScale = Math.max(0.58, Math.min(1, availW / L.width, availH / L.height));
+  const fitScale = Math.max(0.9, Math.min(1, availW / L.width));
   const scale = topoZoom === 'fit' ? fitScale : Number(topoZoom) || 1;
   const svgW = Math.max(320, Math.round(L.width * scale));
   const svgH = Math.max(240, Math.round(L.height * scale));
@@ -728,7 +728,6 @@ function renderConstellation(canvas, topologyAll, topoTickets, rawLinks, now) {
   canvas.scrollTop = scrollTop;
   canvas.scrollLeft = scrollLeft;
 }
-
 const roundSvg = v => Math.round(v * 10) / 10;
 
 function renderPipelines(canvas, topologyAll, topoTickets, rawLinks, now) {

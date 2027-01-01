@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { ask } from '../public/controller-dialog.js';
 
 const on = {}, elements = new Map(), dialogs = [];
-const storage = new Map();
+const storage = new Map([['fleet-controller-topo-layout', 'unknown-layout']]);
 const element = () => {
   const el = {
     dataset: {}, style: {}, innerHTML: '', textContent: '', scrollTop: 0, returnValue: '',
@@ -39,6 +39,7 @@ await import('../public/controller.js');
 
 const press = key => on.keydown({ key, target: {}, preventDefault() {} });
 const choose = agent => on.click({ target: { closest: sel => (sel === '[data-agent]' ? { dataset: { agent } } : null) } });
+const chooseLens = value => on.click({ target: { closest: sel => sel === '[data-topo-lens]' ? { dataset: { topoLens: value } } : null } });
 const card = id => get('board').innerHTML.split('<article ').find(x => x.includes(`data-agent="${id}"`));
 const node = id => topologyNode(id);
 const topologyNode = id => {
@@ -157,6 +158,27 @@ test('sample agent filters and project picker work in Board and Topology without
   assert.equal(storage.get('fleet-controller-agent-filter'), 'project');
   assert.equal(storage.get('fleet-controller-agent-project'), 'sample-tools');
   chooseFilter('active');
+  chooseFilter('project');
+  choose('anvil');
+  press('2');
+  assert.match(get('topo-lens').innerHTML, /id="topo-lens-map"[^>]*aria-pressed="true"/, 'unknown saved lens falls back to Map');
+  for (const lens of ['map', 'constellation', 'pipelines']) {
+    chooseLens(lens);
+    assert.match(get('topo-lens').innerHTML, new RegExp(`id="topo-lens-${lens}"[^>]*aria-pressed="true"`));
+    assert.equal(storage.get('fleet-controller-topo-layout'), lens);
+    assert.match(get('insp-head').innerHTML, /anvil/, 'changing topology view keeps the selected agent');
+    assert.match(get('topo-agent-filters').innerHTML, /id="topology-filter-project"/);
+  }
+  assert.match(get('topo').innerHTML, /class="pipe-view"/);
+  chooseFilter('active');
+  chooseLens('constellation');
+  assert.match(get('topo-tickets').innerHTML, /data-topo-ticket="tkt_sample_flow"/);
+  on.click({ target: { closest: sel => sel === '[data-topo-ticket]' ? { dataset: { topoTicket: 'tkt_sample_flow' } } : null } });
+  assert.match(get('topo-tickets').innerHTML, /data-topo-ticket="tkt_sample_flow" aria-pressed="true"/);
+  assert.match(get('topo-hud').innerHTML, /data-topo-zoom="fit"/);
+  on.click({ target: { closest: sel => sel === '[data-topo-zoom]' ? { dataset: { topoZoom: '1' } } : null } });
+  assert.match(get('topo-hud').innerHTML, /data-topo-zoom="1" aria-pressed="true"/);
+  assert.match(get('topo').innerHTML, /class="t-handoff" role="button" tabindex="0" data-handoff=/);
   press('1');
   assert.match(get('board').innerHTML, /opencode-pm/);
 });
@@ -169,11 +191,25 @@ test('Test mode is switchable from the header and Ctrl K palette', () => {
   assert.ok(get('palette-list').innerHTML.includes('Turn off Test mode'));
 });
 
+test('Pipeline Resolve reuses the existing action flow and sends no write in Test mode', async () => {
+  press('2');
+  chooseLens('pipelines');
+  assert.match(get('topo').innerHTML, /data-need="tkt_sample2"/);
+  on.click({ target: { closest: sel => sel === '[data-need]' ? { dataset: { need: 'tkt_sample2' } } : null } });
+  const resolve = dialogs.at(-1);
+  assert.match(resolve.innerHTML, /Unblock this ticket/);
+  resolve.submit('go', { note: 'continue safely', agent: '' });
+  await new Promise(r => setTimeout(r, 0));
+  assert.match(get('said').textContent, /Sample only: nothing was sent/);
+  press('1');
+});
+
 test('an agent that is both keeps every sign when selected, and its controls treat it as working', () => {
   choose('forge');
   assert.deepEqual(has(get('insp-head').innerHTML, '>Working<', 'Blocked<', 'stop-sign'), [true, true, true]);
   assert.match(card('forge'), /class="card selected is-working is-blocked"/);
   press('2');
+  chooseLens('map');
   assert.deepEqual(has(node('forge'), ' selected working blocked', 't-selection-ring', 't-focus', 't-alert-mark'), [true, true, true, true]);
   assert.equal(node('anvil').includes('t-selection-ring'), false);
   press('x');
@@ -232,6 +268,7 @@ test('Needs Jay lists inbox items with sender, job, time, first real line, no do
   assert.ok(!board.includes('>You<') && !board.includes('← You'));
 
   press('2');
+  chooseLens('map');
   const topo = get('topo').innerHTML;
   assert.ok(topo.includes('>Jay</text>') && topo.includes('aria-label="Jay, Requests and answers"'));
   assert.ok(topo.includes('aria-label="opencode-pm, product manager') && topo.includes('aria-label="anvil, backend engineer'));

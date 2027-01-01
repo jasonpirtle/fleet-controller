@@ -2065,4 +2065,13 @@ details.chat-tool.st-running .chat-tstat { color: #fcd34d; }
 .t-card-sub, .t-micro, .t-ctx-pct { font-size: 12.5px; }
 .pipe-request { font-size: 15px; }
 .pipe-step-name { font-size: 14.5px; }
+.pipe-view, .pipe-section, .pipe-card, .pipe-stepper, .pipe-unit, .pipe-step-body { min-width: 0; }
+.pipe-badges .pill, .pipe-step-name, .pipe-step-meta { min-width: 0; overflow-wrap: anywhere; }
+.pipe-msg-route { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 
+@media (max-width: 560px) {
+  .pipe-view { padding-inline: 10px; }
+  .pipe-msg-row { grid-template-columns: auto minmax(0, 1fr); }
+  .pipe-msg-text { grid-column: 1 / -1; white-space: normal; }
+  .pipe-msg-row > .age { justify-self: end; }
+}

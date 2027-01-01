@@ -598,3 +598,19 @@ test('pipelineModel tracks ticket steps, send-back hops, unattached working agen
   assert.equal(flow.steps.some(s => s.sentBack && s.rawId === 'fe'), true);
   assert.ok(P.directMessages.some(m => m.from === 'opencode' && m.to === 'anvil'));
 });
+
+test('constellation width stays within every required viewport while surplus stations extend downward', () => {
+  const base = stations(data, now);
+  const links = lines(moves(data), now);
+  for (const width of [390, 1100, 1280, 1920, 2560]) {
+    const L = constellationLayout(base, data.tickets, links, { minWidth: width, minHeight: 455 });
+    assert.equal(L.width, width, `${width}px topology has no horizontal overflow`);
+    assert.ok(L.nodes.every(node => node.x >= 0 && node.x + node.w <= width), `${width}px cards fit their viewport`);
+    assert.equal(L.phone, width === 390);
+  }
+  const crowded = [...base, ...Array.from({ length: 36 }, (_, i) => ({
+    id: `idle-extra-${i}`, name: `idle-extra-${i}`, column: 'support', state: 'idle', working: false,
+  }))];
+  const tall = constellationLayout(crowded, data.tickets, links, { minWidth: 1280, minHeight: 455 });
+  assert.ok(tall.height > 455, 'surplus rows extend the scrollable canvas instead of shrinking text');
+});
