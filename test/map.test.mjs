@@ -419,11 +419,12 @@ test('responsive topology fits ticket lanes and keeps active agents above idle g
 });
 
 test('working agents without tickets reserve visible height and ticket agents are not duplicated', () => {
+  const pageSizes = [[1100, 680], [1280, 680], [1440, 800], [1920, 950], [2560, 1300]];
   const ticket = {
     id: 'tkt_working_layout', state: 'open', workspace: 'work', request: 'Working ticket',
     hops: [{ agent: 'on_ticket', started: now }],
   };
-  for (const count of [0, 1, 3, 6]) for (const ticketCount of [0, 1, 2]) {
+  for (const [pageWidth, pageHeight] of pageSizes) for (const count of [0, 1, 3, 6]) for (const ticketCount of [0, 1, 2]) {
     const tickets = Array.from({ length: ticketCount }, (_, i) => ({ ...ticket, id: `${ticket.id}_${i}` }));
     const agents = [
       ...tickets.flatMap(t => t.hops.map(hop => ({
@@ -434,15 +435,16 @@ test('working agents without tickets reserve visible height and ticket agents ar
         id: `free_working_${i}`, name: `free_working_${i}`, working: true, state: 'working',
       })),
     ];
-    const L = circleLayout(agents, tickets, [], { minWidth: 912, minHeight: 455 });
+    const width = pageWidth - 368, height = pageHeight - 225;
+    const L = circleLayout(agents, tickets, [], { minWidth: width, minHeight: height });
     assert.equal(L.nodes.filter(node => node.id.startsWith('free_working_')).length, count);
     assert.equal(L.nodes.filter(node => node.name === 'on_ticket').length, ticketCount,
-      `each ticket participant appears only in its ticket row (working ${count}, tickets ${ticketCount}; ${JSON.stringify(L.nodes.filter(node => node.name === 'on_ticket').map(node => [node.id, node.seat, node.working]))})`);
-    assert.ok(L.circleR === 60 || L.circleR === 34 || L.nextRadiusHeight > 455,
+      `${pageWidth}px: ticket participants appear only in their ticket rows`);
+    assert.ok(L.circleR === 60 || L.nextRadiusHeight > height,
       'working-agent row is included in the radius search');
-    if (L.inUseHeight <= 455) {
+    if (L.inUseHeight <= height) {
       for (const node of L.nodes.filter(item => item.working)) {
-        assert.ok(node.y + node.radius + 50 <= 455, `${node.name} working label fits in view`);
+        assert.ok(node.y + node.radius + 50 <= height, `${pageWidth}px: ${node.name} working label fits in view`);
       }
     }
   }
