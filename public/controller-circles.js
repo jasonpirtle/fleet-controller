@@ -23,7 +23,9 @@ export function renderCircles(canvas, flows, now, unreadable = false) {
   const flowHtml = f => {
     const issueCounts = Object.values(f.trouble).flatMap(Object.entries).reduce((sum, [, n]) => sum + n, 0);
     const issueText = issueCounts ? `${issueCounts} problem${issueCounts === 1 ? '' : 's'}` : 'clean run';
-    return `<article class="circle-row" tabindex="0" data-circle-row="${h(f.id)}" aria-label="${h(`${f.title}, ${f.id}, ${f.project}`)}"><div class="circle-ticket"><strong title="${h(f.title)}">${h(f.title)}</strong><span class="mono">${h(f.id)}</span><span title="${h(f.project)}">${h(f.project)}</span><small>${f.why ? `<span class="circle-blocked-reason">${h(f.why)}</span> · ` : ''}Total <span data-circle-total="${f.from}">${duration(now - f.from)}</span>${f.state === 'done' ? ` · ${issueText}` : ''}</small></div><div class="circle-steps">${STAGES.map(s => stepHtml(f, s, now)).join('')}</div><button type="button" class="circle-details" data-circle-details="${h(f.id)}">Details</button></article>`;
+    const total = f.state === 'done' ? Math.max(0, (f.finished || f.from) - f.from) : now - f.from;
+    const totalClock = f.state === 'done' ? '' : ` data-circle-total="${f.from}"`;
+    return `<article class="circle-row" tabindex="0" data-circle-row="${h(f.id)}" aria-label="${h(`${f.title}, ${f.id}, ${f.project}`)}"><div class="circle-ticket"><strong title="${h(f.title)}">${h(f.title)}</strong><span class="mono">${h(f.id)}</span><span title="${h(f.project)}">${h(f.project)}</span><small>${f.why ? `<span class="circle-blocked-reason">${h(f.why)}</span> · ` : ''}Total <span${totalClock}>${duration(total)}</span>${f.state === 'done' ? ` · ${issueText}` : ''}</small></div><div class="circle-steps">${STAGES.map(s => stepHtml(f, s, now)).join('')}</div><button type="button" class="circle-details" data-circle-details="${h(f.id)}">Details</button></article>`;
   };
   let state = canvases.get(canvas);
   if (!canvas.querySelector('.circle-content')) canvas.innerHTML = '<div class="circles-view"><div class="circle-content"></div><div class="circle-dialog-host"></div></div>';

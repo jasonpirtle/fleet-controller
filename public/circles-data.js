@@ -29,7 +29,7 @@ export function flow(ticket) {
   if (ticket.state === 'open') steps[now].state = last?.state === 'running' ? 'live' : 'wait';
   if (ticket.state === 'blocked') steps[now].state = 'blocked';
   if (ticket.state === 'done') steps.merged = { who: '', state: 'merged', from: timestamp(ticket.finished || ticket.updated || last?.finished) };
-  return { id: String(ticket.id || ''), title: escTitle(ticket.request), project: ticket.workspace || 'no project', state: ticket.state, now, steps, tries, trouble: trouble(tries), text: String(ticket.request || ''), why: ticket.state === 'blocked' ? ticket.error || 'no reason recorded' : '', from: timestamp(ticket.created || ticket.created_at || last?.started), at: timestamp(ticket.finished || ticket.updated || last?.finished || last?.started) };
+  return { id: String(ticket.id || ''), title: escTitle(ticket.request), project: ticket.workspace || 'no project', state: ticket.state, now, steps, tries, trouble: trouble(tries), text: String(ticket.request || ''), why: ticket.state === 'blocked' ? ticket.error || 'no reason recorded' : '', from: timestamp(ticket.created || ticket.created_at || last?.started), finished: timestamp(ticket.finished || ticket.updated || last?.finished), at: timestamp(ticket.finished || ticket.updated || last?.finished || last?.started) };
 }
 export function flows(tickets, now = Date.now()) {
   return (tickets || []).filter(t => t.state !== 'cancelled' && (t.state !== 'done' || now - timestamp(t.finished || t.updated) < 6 * 3600_000))

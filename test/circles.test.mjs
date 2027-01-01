@@ -116,6 +116,37 @@ test('real ticket fields show one-hour merged rows, exclude seven-hour rows, and
   assert.equal(opens, 1);
 });
 
+test('finished totals use created-to-finished time while open and blocked totals keep ticking', () => {
+  const created = now - 150 * 60_000, finished = now - 50 * 60_000;
+  const realFinished = { id: 'tkt_finished_total', workspace: 'real', request: 'Finished ticket', state: 'done', created, finished, updated: finished, hops: [] };
+  const open = { id: 'tkt_open_total', workspace: 'real', request: 'Open ticket', state: 'open', created, hops: [] };
+  const blocked = { id: 'tkt_blocked_total', workspace: 'real', request: 'Blocked ticket', state: 'blocked', created, hops: [] };
+  let markup = '', totalNodes = [];
+  const canvas = {
+    querySelector: () => null,
+    querySelectorAll: selector => selector.includes('data-circle-total') ? totalNodes : [],
+    addEventListener() {},
+    ownerDocument: { addEventListener() {} },
+    set innerHTML(value) {
+      markup = value;
+      totalNodes = [...value.matchAll(/data-circle-total="(\d+)">([^<]*)/g)].map(match => ({ dataset: { circleTotal: match[1] }, textContent: match[2] }));
+    },
+    get innerHTML() { return markup; },
+  };
+  const finishedFlow = flows([realFinished], now);
+  renderCircles(canvas, finishedFlow, now);
+  assert.match(markup, /Total <span>1h 40m<\/span>/);
+  assert.equal(totalNodes.length, 0);
+  updateCircleClocks(canvas, now + 60 * 60_000);
+  renderCircles(canvas, finishedFlow, now + 60 * 60_000);
+  assert.match(markup, /Total <span>1h 40m<\/span>/);
+  const activeFlows = flows([open, blocked], now);
+  renderCircles(canvas, activeFlows, now);
+  assert.equal(totalNodes.length, 2);
+  updateCircleClocks(canvas, now + 60 * 60_000);
+  assert.ok(totalNodes.every(node => node.textContent === '3h 30m'));
+});
+
 test('Circles render the exact empty state and keep prior ticket rows visible on read error', () => {
   const canvas = {
     ownerDocument: { addEventListener() {} },
