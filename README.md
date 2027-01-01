@@ -10,6 +10,7 @@ Needs Node 22+ and a running fleet-api. There is nothing to install.
 
 ```
 npm start            # http://127.0.0.1:8880   (/?sample shows made-up data)
+start-fleet-controller.cmd   # Windows: the same, in the background
 npm test             # no fleet-api needed
 npm run check:fleet  # read-only: the live fleet-api still matches what the page reads
 ```
