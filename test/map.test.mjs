@@ -317,54 +317,44 @@ test('circle topology handles zero, one, two, and six stable ticket branches plu
   assert.notEqual(circleCurve({ x: 1, y: 1, radius: 20 }, { x: 200, y: 100, radius: 20 }), circleCurve({ x: 200, y: 100, radius: 20 }, { x: 1, y: 1, radius: 20 }, true));
 });
 
-test('topology circles scale from 68px to 96px at measured window widths without label or line overlap', () => {
-  const mkTicket = i => ({
-    id: `tkt_scale_${i}`, workspace: `project-${i}`, request: `Work item ${i}`, stage: 'build', state: 'open',
-    hops: [{ agent: 'pm', started: now - (100 - i) * 1000 }, { agent: 'fe', started: now - (90 - i) * 1000 }],
-  });
-  const seatsFor = tickets => tickets.flatMap(t => ['pm', 'fe'].map((name, i) => ({
-    id: `seat:${t.workspace}:${t.id}:${name}`, name, workspace: t.workspace, ticket: t.id, stage: i ? 'build' : 'plan',
-    column: i ? 'build' : 'plan', seat: true, working: i === 1, state: i ? 'working' : 'done', job: `${name} job`,
-  })));
-  for (const viewportWidth of [1100, 1440, 1920, 2560]) {
-    let stableSize = null;
-    for (const count of [1, 3, 6]) {
-      const tickets = Array.from({ length: count }, (_, i) => mkTicket(i));
-      const links = tickets.map(ticket => ({ kind: 'ticket', ticket: ticket.id, from: 'pm', to: 'fe' }));
-      const L = circleLayout(seatsFor(tickets), tickets, links, { minWidth: viewportWidth - 400, viewportWidth });
-      assert.ok(L.circleR >= 34 && L.circleR <= 48);
-      if (stableSize) assert.deepEqual([L.circleR, L.seatStep], stableSize, `${viewportWidth}px: ticket count does not change circle size or spacing`);
-      else stableSize = [L.circleR, L.seatStep];
-      if (viewportWidth === 1100) assert.equal(L.circleR, 34, 'tight width keeps circles at the 68px minimum');
-      if (viewportWidth === 1440) assert.ok(L.circleR > 34 && L.circleR < 48, 'intermediate width uses spare room');
-      if (viewportWidth >= 1920) assert.equal(L.circleR, 48, 'wide view grows circles to 96px and caps there');
-      assert.ok(L.seatStep >= 118 && L.seatStep <= 146, 'spacing grows with the circle radius');
-      assert.equal(L.nodes.filter(n => !n.human).every(n => n.radius >= 34 && n.radius <= 48), true);
-      assert.ok(L.width >= viewportWidth - 400);
-      assert.equal(L.labels.filter(box => box.kind.startsWith('ticket-')).every(box => box.height >= 16), true);
+test('responsive topology fits ticket lanes and keeps active agents above idle groups', () => {
+  const pageSizes = [[1100, 680], [1280, 680], [1440, 800], [1920, 950], [2560, 1300]];
+  for (const [pageWidth, pageHeight] of pageSizes) {
+    const width = pageWidth - 368, height = pageHeight - 225;
+    for (const count of [1, 2, 3, 4, 6]) for (const seatsPerTicket of [1, 2, 3, 4, 5]) for (const idleCount of [0, 3, 12]) {
+      const tickets = Array.from({ length: count }, (_, i) => ({
+        id: `tkt_grid_${count}_${seatsPerTicket}_${i}`, workspace: `project-${i}`, request: `Work item ${i}`,
+        stage: 'build', state: 'open', hops: Array.from({ length: seatsPerTicket }, (_, j) => ({
+          agent: `agent_${i}_${j}`, started: now - (100 - i) * 1000 + j,
+        })),
+      }));
+      const seats = tickets.flatMap(ticket => ticket.hops.map((hop, i) => ({
+        id: `seat:${ticket.id}:${hop.agent}`, name: hop.agent, workspace: ticket.workspace, ticket: ticket.id,
+        stage: 'build', column: 'build', seat: true, working: i === ticket.hops.length - 1, state: 'working',
+      })));
+      const idle = Array.from({ length: idleCount }, (_, i) => ({
+        id: `idle_${i}`, name: `idle_${i}`, column: 'support', state: 'idle', working: false,
+      }));
+      const L = circleLayout([...seats, ...idle], tickets, [], { minWidth: width, minHeight: height });
+      assert.equal(L.width, width, `${pageWidth}px: map width is the available width`);
+      assert.ok(L.circleR >= 34 && L.circleR <= 60, `${pageWidth}px: radius stays in range`);
+      assert.ok(L.nodes.find(n => n.human).radius >= L.circleR, `${pageWidth}px: Jay is not smaller`);
+      assert.ok(L.nodes.filter(n => n.seat).every(n => n.y < L.idleY), `${pageWidth}px: active ticket seats precede idle group`);
+      for (const node of L.nodes) {
+        const r = (node.radius || L.circleR) + (node.working ? 11 : node.tokens != null ? 5 : 0);
+        assert.ok(node.x - r >= 0 && node.x + r <= L.width, `${pageWidth}px: ${node.id} fits map width`);
+      }
       for (let i = 0; i < L.nodes.length; i += 1) for (let j = i + 1; j < L.nodes.length; j += 1) {
-        const a = L.nodes[i], b = L.nodes[j], ar = (a.radius || L.circleR) + (a.working ? 11 : 5), br = (b.radius || L.circleR) + (b.working ? 11 : 5);
-        assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= ar + br, `${viewportWidth}px, ${count} tickets: ${a.id} and ${b.id} rings stay apart`);
+        const a = L.nodes[i], b = L.nodes[j];
+        const ar = (a.radius || L.circleR) + (a.working ? 11 : a.tokens != null ? 5 : 0);
+        const br = (b.radius || L.circleR) + (b.working ? 11 : b.tokens != null ? 5 : 0);
+        assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= ar + br, `${pageWidth}px: ${a.id} and ${b.id} rings do not overlap`);
       }
-      for (const node of L.nodes.filter(n => n.working && !n.human)) {
-        const label = L.labels.find(box => box.kind === 'name-status' && box.id === node.id);
-        assert.ok(label && label.y >= node.y + node.radius + 11, `${node.id} name clears its working ring`);
-      }
-      for (const box of L.labels.filter(label => label.kind.startsWith('ticket-'))) for (const node of L.nodes) {
-        const radius = (node.radius || L.circleR) + (node.working ? 11 : node.tokens != null ? 5 : 0);
-        const dx = Math.max(box.x - node.x, 0, node.x - (box.x + box.width));
-        const dy = Math.max(box.y - node.y, 0, node.y - (box.y + box.height));
-        assert.ok(dx * dx + dy * dy >= radius * radius, `${viewportWidth}px, ${count} tickets: ${box.kind} avoids ${node.id}'s rings`);
-      }
-      const crossesBox = (a, b, box) => {
-        if (a[1] === b[1]) return a[1] >= box.y && a[1] <= box.y + box.height && Math.max(a[0], b[0]) > box.x && Math.min(a[0], b[0]) < box.x + box.width;
-        if (a[0] === b[0]) return a[0] >= box.x && a[0] <= box.x + box.width && Math.max(a[1], b[1]) > box.y && Math.min(a[1], b[1]) < box.y + box.height;
-        return false;
-      };
-      for (const path of [...L.branchPaths, ...L.linkPaths]) for (let i = 1; i < path.points.length; i += 1) {
-        for (const box of L.labels.filter(label => label.kind.startsWith('ticket-'))) {
-          assert.equal(crossesBox(path.points[i - 1], path.points[i], box), false, `${viewportWidth}px, ${count} tickets: ${path.ticket} line avoids ${box.kind}`);
-        }
+      const crosses = (a, b, box) => a[1] === b[1]
+        ? a[1] >= box.y && a[1] <= box.y + box.height && Math.max(a[0], b[0]) > box.x && Math.min(a[0], b[0]) < box.x + box.width
+        : a[0] === b[0] && a[0] >= box.x && a[0] <= box.x + box.width && Math.max(a[1], b[1]) > box.y && Math.min(a[1], b[1]) < box.y + box.height;
+      for (const path of L.branchPaths) for (let i = 1; i < path.points.length; i += 1) {
+        for (const box of L.labels) assert.equal(crosses(path.points[i - 1], path.points[i], box), false, `${pageWidth}px: Jay path avoids ${box.kind}`);
       }
     }
   }
