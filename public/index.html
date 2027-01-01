@@ -41,8 +41,19 @@
         </section>
         <section class="view" id="view-topology" aria-label="Topology">
           <div class="topo-wrap">
-            <div class="subbar topology-subbar"><div id="topo-agent-filters"></div><div class="chip-row" id="topo-chips"></div><span class="sub-note">Right-click an agent for quick actions</span></div>
+            <div class="subbar topology-subbar">
+              <div id="topo-agent-filters"></div>
+              <div class="topo-toolbar-right">
+                <div class="topo-lens" id="topo-lens" role="group" aria-label="Topology layout"></div>
+                <div class="chip-row" id="topo-chips"></div>
+                <button type="button" class="chip topo-legend-btn" id="topo-legend-btn" interestfor="topo-legend" popovertarget="topo-legend" popovertargetaction="show" aria-label="Topology legend and shortcuts">Key ?</button>
+                <div id="topo-legend" popover="hint" role="tooltip" class="topo-legend-popover"></div>
+              </div>
+            </div>
+            <div class="topo-ticket-strip" id="topo-tickets" aria-label="Highlight a ticket" hidden></div>
             <div class="topo-canvas" id="topo" tabindex="0" aria-label="Scrollable topology map"></div>
+            <div class="topo-hud" id="topo-hud" aria-label="Topology legend and view controls"></div>
+            <div class="topo-hovercard" id="topo-hovercard" hidden></div>
           </div>
         </section>
         <section class="view" id="view-activity" aria-label="Activity">
