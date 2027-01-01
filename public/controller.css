@@ -1818,7 +1818,7 @@ details.chat-tool.st-running .chat-tstat { color: #fcd34d; }
 /* Station Cards */
 .t-node { cursor: pointer; transition: opacity 0.16s; }
 #topoSvg.topo-constellation .t-node.human, #topoSvg.topo-constellation .t-node.origin { cursor: default; }
-.t-node:focus { outline: none; }
+#topoSvg.topo-constellation .t-node:focus { outline: none; }
 .t-card-bg { fill: #131823; stroke: rgba(255, 255, 255, 0.10); stroke-width: 1.25; transition: fill 0.14s, stroke 0.14s; }
 .t-node:hover .t-card-bg { fill: #192030; stroke: rgba(255, 255, 255, 0.26); }
 .t-node.human .t-card-bg { fill: #121722; stroke: rgba(226, 232, 240, 0.34); }
