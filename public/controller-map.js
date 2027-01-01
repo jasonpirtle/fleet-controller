@@ -800,14 +800,14 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
     const lanesPerRow = Math.max(1, Math.floor(width / laneWidth));
     const ticketRowCount = Math.ceil(ticketRows.length / lanesPerRow);
     const activeLaneRows = Math.ceil(activeTicketRows.length / lanesPerRow);
-    const ticketRowHeight = row => Math.max(1, Math.ceil(row.seatCount / seatsPerRow)) * (radius * 2 + 50) + 60;
+    const ticketRowHeight = row => Math.max(1, Math.ceil(row.seatCount / seatsPerRow)) * (radius * 2 + 74) + 36;
     const ticketHeight = rows => {
       let h = 0;
       for (let i = 0; i < rows.length; i += lanesPerRow) h += Math.max(...rows.slice(i, i + lanesPerRow).map(ticketRowHeight));
       return h;
     };
     const activeRows = Math.ceil(activeNamed.length / Math.max(1, Math.floor(width / cell)));
-    const activeHeight = radius * 2 + 82 + 44 + ticketHeight(activeTicketRows) + activeRows * (radius * 2 + 50);
+    const activeHeight = radius * 2 + 82 + 44 + ticketHeight(activeTicketRows) + (activeNamed.length ? 38 + activeRows * (radius * 2 + 74) : 0);
     return { cell, seatsPerRow, laneWidth, lanesPerRow, ticketRowCount, activeLaneRows, ticketRowHeight, ticketHeight, activeHeight };
   };
   let circleR = 34, metrics = laneMetrics(circleR);
@@ -833,7 +833,7 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
           if (!station) return;
           placed.add(id);
           const foldRow = Math.floor(j / seatsPerRow), slot = j % seatsPerRow;
-          const x = laneX + 28 + cell * (slot + 0.5), y = firstCenterY + foldRow * (circleR * 2 + 50);
+          const x = laneX + 28 + cell * (slot + 0.5), y = firstCenterY + foldRow * (circleR * 2 + 74);
           nodes.push({ ...station, x, y, radius: circleR, branch: String(row.ticket.id) });
           slots.push({ id, x, y, foldRow, slot });
         });
@@ -856,15 +856,15 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
   const activeStartY = cursorY + 32;
   const activePerRow = Math.max(1, Math.floor(width / cell));
   activeNamed.forEach((station, i) => {
-    const x = cell * (i % activePerRow + 0.5), y = activeStartY + 38 + Math.floor(i / activePerRow) * (circleR * 2 + 50);
+    const x = cell * (i % activePerRow + 0.5), y = activeStartY + 38 + circleR + Math.floor(i / activePerRow) * (circleR * 2 + 74);
     placed.add(station.id); nodes.push({ ...station, x, y, radius: circleR, conversation: false });
   });
-  cursorY = activeStartY + Math.ceil(activeNamed.length / activePerRow) * (circleR * 2 + 50) + 12;
+  cursorY = activeStartY + (activeNamed.length ? 38 + Math.ceil(activeNamed.length / activePerRow) * (circleR * 2 + 74) : 0) + 12;
   placeTicketRows(ticketRows.filter(row => !row.inUse));
   const idle = list.filter(s => !placed.has(s.id) && !ticketParticipants.has(s.id));
   const idleCols = Math.max(1, Math.floor(width / cell));
   const idleY = cursorY + 44;
-  idle.forEach((station, i) => nodes.push({ ...station, x: cell * (i % idleCols + 0.5), y: idleY + 38 + Math.floor(i / idleCols) * (circleR * 2 + 50), radius: circleR, idle: true }));
+  idle.forEach((station, i) => nodes.push({ ...station, x: cell * (i % idleCols + 0.5), y: idleY + 38 + circleR + Math.floor(i / idleCols) * (circleR * 2 + 74), radius: circleR, idle: true }));
   const labels = [];
   for (const branch of branches) {
     labels.push({ kind: 'ticket-title', x: branch.laneX + 28, y: branch.top, width: branch.laneWidth - 28, height: 16, ticket: branch.ticket.id });
@@ -877,7 +877,7 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
     const r = node.radius || circleR;
     labels.push({ kind: 'name-status', x: node.x - (node.human ? 70 : cell / 2), y: node.y + r + 12, width: node.human ? 140 : cell, height: 38, id: node.id });
   }
-  const height = Math.max(availableHeight, idleY + Math.max(1, Math.ceil(idle.length / idleCols)) * (circleR * 2 + 50) + 24, cursorY + 24);
+  const height = Math.max(availableHeight, idleY + Math.max(1, Math.ceil(idle.length / idleCols)) * (circleR * 2 + 74) + 14, cursorY + 24);
   const alias = new Map();
   for (const route of routes.values()) for (const [agent, id] of route) if (agent !== HUMAN && !alias.has(agent)) alias.set(agent, id);
   const messageLinks = (links || []).filter(l => l.kind === 'message' && (byId.has(l.from) || alias.has(l.from)) && (byId.has(l.to) || alias.has(l.to)));
@@ -899,7 +899,7 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
     }
     return [{ ticket: link.ticket || null, kind: link.kind, points }];
   });
-  return { nodes, branches, routes, alias, labels, branchPaths, linkPaths, width, height, centerX, centerY: jayY, idleCount: idle.length, idleY, activeY: activeStartY, activeCount: activeNamed.length, circleR, seatOffset: 0, seatStep: cell, rowStep: circleR * 2 + 50, seatsPerRow, lanesPerRow, busY };
+  return { nodes, branches, routes, alias, labels, branchPaths, linkPaths, width, height, centerX, centerY: jayY, idleCount: idle.length, idleY, activeY: activeStartY, activeCount: activeNamed.length, circleR, seatOffset: 0, seatStep: cell, rowStep: circleR * 2 + 74, seatsPerRow, lanesPerRow, busY };
 }
 
 /** Curve between circle rims; sent-back work gets a distinct bow. */

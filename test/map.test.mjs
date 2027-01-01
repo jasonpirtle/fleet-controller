@@ -350,11 +350,33 @@ test('responsive topology fits ticket lanes and keeps active agents above idle g
         const br = (b.radius || L.circleR) + (b.working ? 11 : b.tokens != null ? 5 : 0);
         assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= ar + br, `${pageWidth}px: ${a.id} and ${b.id} rings do not overlap`);
       }
+      for (let i = 0; i < L.labels.length; i += 1) for (let j = i + 1; j < L.labels.length; j += 1) {
+        const a = L.labels[i], b = L.labels[j];
+        assert.ok(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y,
+          `${pageWidth}px: ${a.kind} and ${b.kind} labels do not overlap`);
+      }
+      for (const box of L.labels) for (const node of L.nodes) {
+        if (box.id === node.id) continue;
+        const radius = (node.radius || L.circleR) + (node.working ? 11 : node.tokens != null ? 5 : 0);
+        const dx = Math.max(box.x - node.x, 0, node.x - (box.x + box.width));
+        const dy = Math.max(box.y - node.y, 0, node.y - (box.y + box.height));
+        assert.ok(dx * dx + dy * dy >= radius * radius, `${pageWidth}px: ${box.kind} label clears ${node.id}`);
+      }
       const crosses = (a, b, box) => a[1] === b[1]
         ? a[1] >= box.y && a[1] <= box.y + box.height && Math.max(a[0], b[0]) > box.x && Math.min(a[0], b[0]) < box.x + box.width
         : a[0] === b[0] && a[0] >= box.x && a[0] <= box.x + box.width && Math.max(a[1], b[1]) > box.y && Math.min(a[1], b[1]) < box.y + box.height;
       for (const path of L.branchPaths) for (let i = 1; i < path.points.length; i += 1) {
         for (const box of L.labels) assert.equal(crosses(path.points[i - 1], path.points[i], box), false, `${pageWidth}px: Jay path avoids ${box.kind}`);
+      }
+      if ((pageWidth === 1280 && count <= 2 || pageWidth === 1920 && count <= 4) && seatsPerTicket === 4) {
+        const activeIds = new Set(tickets.flatMap(ticket => L.branches.find(branch => branch.ticket.id === ticket.id)?.ids || []));
+        for (const node of L.nodes.filter(item => activeIds.has(item.id) && !item.human)) {
+          assert.ok(node.y + node.radius + 50 <= height, `${pageWidth}px: in-use ${node.id} name and status are above the fold`);
+        }
+        const activeTicketIds = new Set(tickets.map(ticket => ticket.id));
+        for (const label of L.labels.filter(item => activeTicketIds.has(item.ticket))) {
+          assert.ok(label.y + label.height <= height, `${pageWidth}px: in-use ticket label is above the fold`);
+        }
       }
     }
   }
