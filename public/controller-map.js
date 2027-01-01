@@ -800,7 +800,11 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
     .sort((a, b) => a.firstAt - b.firstAt || String(a.ticket.id).localeCompare(String(b.ticket.id)));
 
   const viewport = Math.max(1061, Math.round(viewportWidth || minWidth || 0));
-  const circleR = Math.max(36, 36 + (viewport - 1100) * 24 / 1460);
+  const circleR = viewport < 1440
+    ? 36 + Math.max(0, viewport - 1100) * 8 / 340
+    : viewport < 1920
+      ? 44 + (viewport - 1440) * 8 / 480
+      : 52 + (viewport - 1920) * 8 / 640;
   const seatStep = Math.round(circleR * 2 + 50), rowStep = Math.round(circleR * 2 + 56);
   const seatOffset = Math.round(circleR + 96), headerOffset = Math.round(circleR + 67);
   const gridWidth = 58 + 7 * seatStep + circleR + 58;
