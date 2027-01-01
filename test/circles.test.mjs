@@ -9,8 +9,8 @@ const hop = (stage, agent, mins, result = 'done') => ({ stage, agent, started: a
 
 test('ticket rows sort blocked, running, then recent merged newest first and exclude old merged', () => {
   const list = flows([
-    { id: 'done-old', state: 'done', updated_at: ago(400), hops: [] },
-    { id: 'done-new', state: 'done', updated_at: ago(1), hops: [] },
+    { id: 'done-old', state: 'done', finished: ago(420), updated: ago(420), hops: [] },
+    { id: 'done-new', state: 'done', finished: ago(60), updated: ago(60), hops: [] },
     { id: 'open', state: 'open', created_at: ago(20), hops: [hop('build', 'fe', 10)] },
     { id: 'blocked', state: 'blocked', created_at: ago(30), hops: [] },
   ], now);
@@ -47,7 +47,7 @@ test('hostile project, ticket, and agent strings remain data for the escaped ren
 });
 
 test('Circles render requested rows, clocks, retry/problem labels, and safely escaped details', () => {
-  const broken = { id: '<ticket>', workspace: '<project>', request: 'All problems\nDetailed <description>', state: 'done', updated_at: ago(1), hops: [
+  const broken = { id: '<ticket>', workspace: '<project>', request: 'All problems\nDetailed <description>', state: 'done', finished: ago(1), updated: ago(1), hops: [
     hop('route', 'pm', 30), { ...hop('build', '<builder>', 27, 'failed'), state: 'failed' }, hop('test', 'pt', 24, 'FAIL'),
     hop('build', '<builder>', 20), hop('test', 'pt', 16, 'BLOCKED'), hop('decide', 'po', 12, 'REJECT'),
   ] };
@@ -63,8 +63,8 @@ test('Circles render requested rows, clocks, retry/problem labels, and safely es
     addEventListener(type, fn) { this[type] = fn; },
   };
   const hint = { textContent: '' };
-  const row = { dataset: { circleRow: 'tkt_running' }, addEventListener(type, fn) { this[type] = fn; } };
-  const button = { dataset: { circleDetails: '<ticket>' }, addEventListener(type, fn) { this[type] = fn; } };
+  const row = { dataset: { circleRow: 'tkt_running' }, closest: selector => selector === '[data-circle-row]' ? row : null, focus() { canvas.focusin({ target: row }); } };
+  const button = { dataset: { circleDetails: '<ticket>' }, closest: selector => selector === '[data-circle-details]' ? button : null, click() { canvas.click({ target: button }); } };
   const canvas = {
     ownerDocument: { addEventListener(type, fn) { this[type] = fn; } },
     addEventListener(type, fn) { this[type] = fn; },
@@ -84,7 +84,7 @@ test('Circles render requested rows, clocks, retry/problem labels, and safely es
   assert.match(host.innerHTML, /Detailed &#60;description&#62;/);
   assert.match(host.innerHTML, /vendor&#47;model-x|model-x/);
   assert.match(host.innerHTML, /REJECT/);
-  row.focus({});
+  row.focus();
   assert.equal(hint.textContent, 'Running ticket');
   updateCircleClocks(canvas, now + 1000);
   assert.equal(clockNode.textContent, '0m 04s');
@@ -92,6 +92,28 @@ test('Circles render requested rows, clocks, retry/problem labels, and safely es
   assert.equal(totalNode.textContent, '0m 11s');
   canvas.keydown({ key: 'Escape' });
   assert.equal(host.innerHTML, '');
+});
+
+test('real ticket fields show one-hour merged rows, exclude seven-hour rows, and redraws wire one click once', () => {
+  const oneHour = { id: 'tkt-real-hour', workspace: 'real', request: 'Recent merge', state: 'done', finished: ago(60), updated: ago(60), hops: [] };
+  const sevenHours = { id: 'tkt-real-old', workspace: 'real', request: 'Old merge', state: 'done', finished: ago(420), updated: ago(420), hops: [] };
+  assert.deepEqual(flows([oneHour, sevenHours], now).map(item => item.id), ['tkt-real-hour']);
+  let opens = 0, hostMarkup = '';
+  const handlers = {};
+  const host = { firstElementChild: null, querySelector: () => ({ focus() {} }), set innerHTML(value) { opens++; hostMarkup = value; }, get innerHTML() { return hostMarkup; } };
+  const content = { innerHTML: '' };
+  const canvas = {
+    ownerDocument: { addEventListener(type, fn) { handlers[`doc:${type}`] = (handlers[`doc:${type}`] || 0) + 1; } },
+    addEventListener(type, fn) { handlers[type] = (handlers[type] || 0) + 1; handlers[`${type}:fn`] = fn; },
+    querySelector(selector) { return selector === '.circle-content' ? content : selector === '.circle-dialog-host' ? host : null; },
+  };
+  renderCircles(canvas, flows([oneHour], now), now);
+  for (let i = 0; i < 20; i++) renderCircles(canvas, flows([oneHour], now + i), now + i);
+  assert.equal(handlers.click, 1);
+  assert.equal(handlers['doc:pointerdown'], 1);
+  handlers['click:fn']({ target: { closest: selector => selector === '[data-circle-details]' ? { dataset: { circleDetails: 'tkt-real-hour' } } : null } });
+  assert.match(host.innerHTML, /Recent merge/);
+  assert.equal(opens, 1);
 });
 
 test('Circles render the exact empty state and keep prior ticket rows visible on read error', () => {

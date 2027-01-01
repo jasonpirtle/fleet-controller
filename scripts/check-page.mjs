@@ -95,15 +95,35 @@ if (!chromePath) {
               if(a.width&&b.width&&a.right>b.left+1&&b.right>a.left+1&&a.bottom>b.top+1&&b.bottom>a.top+1)overlaps.push(row.dataset.circleRow);
             }
           }
-          return { view: document.querySelector('[data-topo-lens="${view}"]')?.textContent || 'missing', sideways: document.documentElement.scrollWidth > innerWidth, clipped, overlaps, errors: window.__pageErrors||[] };
+          const report = { view: document.querySelector('[data-topo-lens="${view}"]')?.textContent || 'missing', sideways: document.documentElement.scrollWidth > innerWidth, clipped, overlaps, errors: window.__pageErrors||[] };
+          if (${JSON.stringify(view)} === 'circles' && ${width} === 1280) {
+            const heads=[...document.querySelectorAll('#topo .circle-head > span')], steps=[...document.querySelectorAll('#topo .circle-row .circle-step')].slice(0,5);
+            report.headingOffsets=heads.slice(1,6).map((head,i)=>Math.round(Math.abs(head.getBoundingClientRect().left+head.getBoundingClientRect().width/2-steps[i].getBoundingClientRect().left-steps[i].getBoundingClientRect().width/2)));
+            report.mergedRows=document.querySelectorAll('#topo .circle-section + .circle-row').length;
+            if(report.headingOffsets.length!==5||report.headingOffsets.some(n=>n>4)||report.mergedRows<1) report.circleFailure=true;
+          }
+          return report;
         })()`;
         const result = await command('Runtime.evaluate', { expression: js, returnByValue: true });
         const report = result.result.value;
         report.errors.push(...pageErrors.splice(0));
         console.log(`${width}px ${view}: ${JSON.stringify(report)}`);
         if (report.sideways || report.clipped.length || report.overlaps.length || report.errors.length || report.view === 'missing') bad = true;
+        if (report.circleFailure) bad = true;
       }
     }
+    await command('Emulation.setDeviceMetricsOverride', { width: 1280, height: 680, deviceScaleFactor: 1, mobile: false });
+    const opened = (await command('Runtime.evaluate', { expression: `(() => { document.querySelector('[data-view="topology"]')?.click(); document.querySelector('[data-topo-lens="circles"]')?.click(); const b=document.querySelector('#topo .circle-details'); b?.click(); const d=document.querySelector('#topo .circle-detail'); if(d){d.scrollTop=37; window.__circleScroll=d.scrollTop;} return {buttons:document.querySelectorAll('#topo .circle-details').length,open:!!d}; })()`, returnByValue: true })).result.value;
+    await delay(2300);
+    const detailsReport = (await command('Runtime.evaluate', { expression: `(() => { const d=document.querySelector('#topo .circle-detail'); const open=!!d; const kept=open&&d.scrollTop===window.__circleScroll; document.querySelector('#topo')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); return {open,kept,closed:!document.querySelector('#topo .circle-detail')}; })()`, returnByValue: true })).result.value;
+    console.log(`1280px circles details redraw: ${JSON.stringify(detailsReport)}`);
+    if (!detailsReport.open || !detailsReport.kept || !detailsReport.closed) bad = true;
+    const outsideReport = (await command('Runtime.evaluate', { expression: `(() => { document.querySelector('[data-topo-lens="circles"]')?.click(); document.querySelector('#topo .circle-details')?.click(); const opened=!!document.querySelector('#topo .circle-detail'); document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true})); return {opened,closed:!document.querySelector('#topo .circle-detail')}; })()`, returnByValue: true })).result.value;
+    console.log(`1280px circles outside close: ${JSON.stringify(outsideReport)}`);
+    if (!outsideReport.opened || !outsideReport.closed) bad = true;
+    const buttonClose = (await command('Runtime.evaluate', { expression: `(() => { document.querySelector('#topo .circle-details')?.click(); const opened=!!document.querySelector('#topo .circle-detail'); document.querySelector('#topo .circle-close')?.click(); return {opened,closed:!document.querySelector('#topo .circle-detail')}; })()`, returnByValue: true })).result.value;
+    console.log(`1280px circles button close: ${JSON.stringify(buttonClose)}`);
+    if (!buttonClose.opened || !buttonClose.closed) bad = true;
     ws.close();
     if (bad) process.exitCode = 1;
   } catch (error) {

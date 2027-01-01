@@ -1,7 +1,7 @@
 import { STAGES } from './circles-data.js';
 const h = value => String(value ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const duration = ms => { const n = Math.max(0, Math.floor(ms / 1000)); return n < 3600 ? `${Math.floor(n / 60)}m ${String(n % 60).padStart(2, '0')}s` : `${Math.floor(n / 3600)}h ${String(Math.floor(n / 60) % 60).padStart(2, '0')}m`; };
-const wiredCanvases = new WeakSet();
+const canvases = new WeakMap();
 const countWords = (kind, n) => kind === 'sent back' ? `sent back ${n} ${n === 1 ? 'time' : 'times'}` : kind === 'blocked' ? `blocked ${n === 1 ? 'once' : `${n} times`}` : `stopped ${n} ${n === 1 ? 'time' : 'times'}`;
 const labels = { plan: 'Plan', build: 'Build', test: 'Test', accept: 'Accept', merged: 'Merged' };
 function stepHtml(flow, name, now) {
@@ -25,30 +25,46 @@ export function renderCircles(canvas, flows, now, unreadable = false) {
     const issueText = issueCounts ? `${issueCounts} problem${issueCounts === 1 ? '' : 's'}` : 'clean run';
     return `<article class="circle-row" tabindex="0" data-circle-row="${h(f.id)}" aria-label="${h(`${f.title}, ${f.id}, ${f.project}`)}"><div class="circle-ticket"><strong title="${h(f.title)}">${h(f.title)}</strong><span class="mono">${h(f.id)}</span><span title="${h(f.project)}">${h(f.project)}</span><small>${f.why ? `<span class="circle-blocked-reason">${h(f.why)}</span> · ` : ''}Total <span data-circle-total="${f.from}">${duration(now - f.from)}</span>${f.state === 'done' ? ` · ${issueText}` : ''}</small></div><div class="circle-steps">${STAGES.map(s => stepHtml(f, s, now)).join('')}</div><button type="button" class="circle-details" data-circle-details="${h(f.id)}">Details</button></article>`;
   };
-  canvas.innerHTML = `<div class="circles-view">${unreadable ? '<p class="circle-blocked-reason" role="status">Cannot read tickets from fleet-api. Showing the last rows.</p>' : ''}<div class="circle-head">${STAGES.map(s => `<span>${labels[s]}</span>`).join('')}</div>${running.map(flowHtml).join('')}${done.length ? `<h2 class="circle-section">Merged · last 6 hours</h2>${done.map(flowHtml).join('')}` : ''}${flows.length ? '' : '<p class="circle-empty">Nothing is being built</p>'}<p class="circle-hint" id="circle-hint" aria-live="polite">Point to a ticket to see its full name.</p><div class="circle-dialog-host"></div></div>`;
-  const hint = canvas.querySelector('#circle-hint');
-  for (const row of canvas.querySelectorAll('[data-circle-row]')) {
-    const f = flows.find(item => item.id === row.dataset.circleRow);
-    row.addEventListener('pointerenter', () => { hint.textContent = f.title; });
-    row.addEventListener('focus', () => { hint.textContent = f.title; });
-  }
-  const host = canvas.querySelector('.circle-dialog-host');
-  if (!host) return;
-  canvas.querySelectorAll('[data-circle-row]').forEach(row => row.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !event.target.closest('button')) open(row.dataset.circleRow);
-  }));
-  const close = () => { host.innerHTML = ''; };
-  const open = id => { const f = flows.find(item => item.id === id); if (!f) return; host.innerHTML = details(f); host.querySelector('.circle-close').focus(); };
-  canvas.querySelectorAll('[data-circle-details]').forEach(button => button.addEventListener('click', () => open(button.dataset.circleDetails)));
-  canvas.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
-  host.addEventListener('click', event => { if (event.target.closest('.circle-close')) close(); });
-  canvas.addEventListener('click', event => { if (host.firstElementChild && !event.target.closest('.circle-detail') && !event.target.closest('[data-circle-details]')) close(); });
-  if (!wiredCanvases.has(canvas)) {
-    wiredCanvases.add(canvas);
+  let state = canvases.get(canvas);
+  if (!canvas.querySelector('.circle-content')) canvas.innerHTML = '<div class="circles-view"><div class="circle-content"></div><div class="circle-dialog-host"></div></div>';
+  if (!state) {
+    const host = canvas.querySelector('.circle-dialog-host') || { innerHTML: '', firstElementChild: null, querySelector: () => null };
+    state = { host, flows, hint: null };
+    canvases.set(canvas, state);
+    const close = () => { state.host.innerHTML = ''; };
+    const open = id => {
+      const f = state.flows.find(item => item.id === id);
+      if (!f) return;
+      state.host.innerHTML = details(f);
+      state.host.querySelector('.circle-close')?.focus();
+    };
+    canvas.addEventListener('pointerenter', event => {
+      const row = event.target.closest?.('[data-circle-row]');
+      if (row && state.hint) state.hint.textContent = state.flows.find(item => item.id === row.dataset.circleRow)?.title || '';
+    }, true);
+    canvas.addEventListener('focusin', event => {
+      const row = event.target.closest?.('[data-circle-row]');
+      if (row && state.hint) state.hint.textContent = state.flows.find(item => item.id === row.dataset.circleRow)?.title || '';
+    });
+    canvas.addEventListener('keydown', event => {
+      if (event.key === 'Escape') close();
+      else if (event.key === 'Enter' && event.target.closest?.('[data-circle-row]') && !event.target.closest('button')) open(event.target.closest('[data-circle-row]').dataset.circleRow);
+    });
+    canvas.addEventListener('click', event => {
+      const button = event.target.closest?.('[data-circle-details]');
+      if (button) open(button.dataset.circleDetails);
+      else if (event.target.closest?.('.circle-close')) close();
+      else if (state.host.firstElementChild && !event.target.closest?.('.circle-detail')) close();
+    });
     canvas.ownerDocument?.addEventListener('pointerdown', event => {
-      if (host.firstElementChild && !event.target.closest?.('.circle-detail') && !event.target.closest?.('[data-circle-details]')) close();
+      if (state.host.firstElementChild && !event.target.closest?.('.circle-detail') && !event.target.closest?.('[data-circle-details]')) close();
     });
   }
+  state.host = canvas.querySelector('.circle-dialog-host') || state.host;
+  state.flows = flows;
+  const content = canvas.querySelector('.circle-content') || canvas;
+  content.innerHTML = `${unreadable ? '<p class="circle-blocked-reason" role="status">Cannot read tickets from fleet-api. Showing the last rows.</p>' : ''}<div class="circle-head"><span aria-hidden="true"></span>${STAGES.map(s => `<span>${labels[s]}</span>`).join('')}<span aria-hidden="true"></span></div>${running.map(flowHtml).join('')}${done.length ? `<h2 class="circle-section">Merged · last 6 hours</h2>${done.map(flowHtml).join('')}` : ''}${flows.length ? '' : '<p class="circle-empty">Nothing is being built</p>'}<p class="circle-hint" id="circle-hint" aria-live="polite">Point to a ticket to see its full name.</p>`;
+  state.hint = canvas.querySelector('#circle-hint');
 }
 export function updateCircleClocks(canvas, now = Date.now()) {
   for (const element of canvas.querySelectorAll('[data-circle-clock], [data-circle-agent-clock], [data-circle-total]')) {
