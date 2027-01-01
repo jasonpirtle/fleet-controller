@@ -446,8 +446,14 @@ function drawTopology() {
       const state = human ? 'Requests and answers' : n.seat ? (n.ticketBlocked || n.blocked ? 'Blocked' : n.working ? 'Working' : 'Done') : spoken(n);
       const stateLabel = n.ticketBranchAgent && n.ticketBlocked && !state.toLowerCase().includes('blocked') ? `${state} · Blocked` : state;
       const detail = onTicket ? `${n.workspace}, ${n.ticket}, ${n.stage}, ${stateLabel}` : `${n.job || ''}${n.job ? ', ' : ''}${stateLabel}`;
-      const fullName = human ? HUMAN_NAME : n.name;
-      const shortName = fullName.length > 15 ? `${fullName.slice(0, 14)}…` : fullName;
+       const fullName = human ? HUMAN_NAME : n.name;
+       const labelWidth = human ? Math.min(140, n.x * 2, (L.width - n.x) * 2) : Math.min(L.seatStep, n.x * 2, (L.width - n.x) * 2);
+       const nameFont = Math.max(12, Math.min(20, L.width * 0.0105));
+       const nameLimit = Math.max(1, Math.floor(labelWidth / (nameFont * 0.62)));
+       const shortName = fullName.length > nameLimit ? `${fullName.slice(0, Math.max(0, nameLimit - 1))}…` : fullName;
+       const statusFont = Math.max(12, Math.min(16, L.width * 0.009));
+       const statusLimit = Math.max(1, Math.floor(labelWidth / (statusFont * 0.62)));
+       const shortStateLabel = stateLabel.length > statusLimit ? `${stateLabel.slice(0, Math.max(0, statusLimit - 1))}…` : stateLabel;
       const label = [fullName, n.job, onTicket ? n.workspace : null, onTicket ? n.ticket : null, onTicket ? n.stage : null, stateLabel, pct === null ? null : `${pct}% context`].filter(Boolean).join(', ');
       const tip = onTicket ? `${n.request}: ${detail}` : `${detail}${pct === null ? ', context unknown' : `, ${pct}% context`}`;
       const alert = !human && (c || n.blocked || n.ticketBlocked) ? `<path class="t-alert-mark" d="M${n.x + r - 7} ${n.y - r - 9}l10 18h-20z"/><text class="t-alert-text" x="${n.x + r - 7}" y="${n.y - r + 5}">!</text>` : '';
@@ -458,8 +464,8 @@ function drawTopology() {
         ${selectedId === selected ? `<circle class="t-selection-ring" cx="${n.x}" cy="${n.y}" r="${r + 8}"/>` : ''}${ctxRing}${workingRing}<circle class="t-avatar-circle" cx="${n.x}" cy="${n.y}" r="${r}"/>
         ${human ? '' : `<circle class="t-focus" cx="${n.x}" cy="${n.y}" r="${r + 13}"/>`}
         <text class="t-initials" x="${n.x}" y="${n.y + 4}">${h(initials(fullName))}</text>${alert}
-         <text class="t-circle-name" x="${n.x}" y="${n.y + r + 25}" text-anchor="middle"><title>${h(fullName)}</title>${h(shortName)}</text>
-         <text class="t-circle-status" x="${n.x}" y="${n.y + r + 42}" text-anchor="middle">${h(stateLabel)}</text>
+          <text class="t-circle-name" x="${n.x}" y="${n.y + r + 25}" text-anchor="middle"><title>${h(fullName)}</title>${h(shortName)}</text>
+          <text class="t-circle-status" x="${n.x}" y="${n.y + r + 42}" text-anchor="middle"><title>${h(stateLabel)}</title>${h(shortStateLabel)}</text>
       </g>`;
     }).join('')}</svg>`);
   canvas.scrollTop = scrollTop;

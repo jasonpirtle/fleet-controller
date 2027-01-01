@@ -363,6 +363,10 @@ test('responsive topology fits ticket lanes and keeps active agents above idle g
         const dy = Math.max(box.y - node.y, 0, node.y - (box.y + box.height));
         assert.ok(dx * dx + dy * dy >= radius * radius, `${pageWidth}px: ${box.kind} label clears ${node.id}`);
       }
+      for (const box of L.labels) {
+        assert.ok(box.x >= 0 && box.x + box.width <= L.width,
+          `${pageWidth}px: ${box.kind} remains inside the map`);
+      }
       const crosses = (a, b, box) => a[1] === b[1]
         ? a[1] >= box.y && a[1] <= box.y + box.height && Math.max(a[0], b[0]) > box.x && Math.min(a[0], b[0]) < box.x + box.width
         : a[0] === b[0] && a[0] >= box.x && a[0] <= box.x + box.width && Math.max(a[1], b[1]) > box.y && Math.min(a[1], b[1]) < box.y + box.height;
@@ -425,13 +429,15 @@ test('working agents without tickets reserve visible height and ticket agents ar
       ...tickets.flatMap(t => t.hops.map(hop => ({
         id: `seat:${t.id}:${hop.agent}`, name: hop.agent, ticket: t.id, seat: true, working: true,
       }))),
+      ...tickets.map(t => ({ id: 'on_ticket', name: 'on_ticket', working: true, state: 'working' })),
       ...Array.from({ length: count }, (_, i) => ({
         id: `free_working_${i}`, name: `free_working_${i}`, working: true, state: 'working',
       })),
     ];
     const L = circleLayout(agents, tickets, [], { minWidth: 912, minHeight: 455 });
     assert.equal(L.nodes.filter(node => node.id.startsWith('free_working_')).length, count);
-    assert.equal(L.nodes.filter(node => node.name === 'on_ticket').length, ticketCount);
+    assert.equal(L.nodes.filter(node => node.name === 'on_ticket').length, ticketCount,
+      `each ticket participant appears only in its ticket row (working ${count}, tickets ${ticketCount}; ${JSON.stringify(L.nodes.filter(node => node.name === 'on_ticket').map(node => [node.id, node.seat, node.working]))})`);
     assert.ok(L.circleR === 60 || L.circleR === 34 || L.nextRadiusHeight > 455,
       'working-agent row is included in the radius search');
     if (L.inUseHeight <= 455) {

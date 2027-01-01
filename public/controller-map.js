@@ -791,6 +791,7 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
 
   const activeTicketRows = ticketRows.filter(row => row.inUse);
   const activeTicketAgents = new Set(activeTicketRows.flatMap(row => [
+    row.ticket.from, ...(row.ticket.hops || []).map(hop => hop.agent),
     ...row.ids.slice(1),
     ...[...row.rowNodes.values()].flatMap(node => [node.id, node.agentId, node.name]),
   ]));
@@ -874,7 +875,8 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
   });
   cursorY = activeStartY + (activeNamed.length ? 38 + Math.ceil(activeNamed.length / activePerRow) * (circleR * 2 + 74) : 0) + 12;
   placeTicketRows(ticketRows.filter(row => !row.inUse));
-  const idle = list.filter(s => !placed.has(s.id) && !ticketParticipants.has(s.id));
+  const idle = list.filter(s => !placed.has(s.id) && !ticketParticipants.has(s.id)
+    && !activeTicketAgents.has(s.id) && !activeTicketAgents.has(s.name));
   const idleCols = Math.max(1, Math.floor(width / cell));
   const idleY = cursorY + 44;
   idle.forEach((station, i) => nodes.push({ ...station, x: cell * (i % idleCols + 0.5), y: idleY + 38 + circleR + Math.floor(i / idleCols) * (circleR * 2 + 74), radius: circleR, idle: true }));
@@ -888,7 +890,9 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
   labels.push({ kind: 'group-title', x: 8, y: idleY, width: Math.max(120, width - 16), height: 24, group: 'idle' });
   for (const node of nodes) {
     const r = node.radius || circleR;
-    labels.push({ kind: 'name-status', x: node.x - (node.human ? 70 : cell / 2), y: node.y + r + 12, width: node.human ? 140 : cell, height: 38, id: node.id });
+    const widthLimit = node.human ? 140 : cell;
+    const labelWidth = Math.max(1, Math.min(widthLimit, node.x * 2, (width - node.x) * 2));
+    labels.push({ kind: 'name-status', x: node.x - labelWidth / 2, y: node.y + r + 12, width: labelWidth, height: 38, id: node.id });
   }
   const height = Math.max(availableHeight, idleY + Math.max(1, Math.ceil(idle.length / idleCols)) * (circleR * 2 + 74) + 14, cursorY + 24);
   const alias = new Map();
