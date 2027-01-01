@@ -339,6 +339,7 @@ test('responsive topology fits ticket lanes and keeps active agents above idle g
       assert.equal(L.width, width, `${pageWidth}px: map width is the available width`);
       assert.ok(L.circleR >= 34 && L.circleR <= 60, `${pageWidth}px: radius stays in range`);
       assert.ok(L.nodes.find(n => n.human).radius >= L.circleR, `${pageWidth}px: Jay is not smaller`);
+      assert.ok(L.circleR === 60 || L.nextRadiusHeight > height, `${pageWidth}px: selected radius is the largest admissible size`);
       assert.ok(L.nodes.filter(n => n.seat).every(n => n.y < L.idleY), `${pageWidth}px: active ticket seats precede idle group`);
       for (const node of L.nodes) {
         const r = (node.radius || L.circleR) + (node.working ? 11 : node.tokens != null ? 5 : 0);
@@ -346,8 +347,8 @@ test('responsive topology fits ticket lanes and keeps active agents above idle g
       }
       for (let i = 0; i < L.nodes.length; i += 1) for (let j = i + 1; j < L.nodes.length; j += 1) {
         const a = L.nodes[i], b = L.nodes[j];
-        const ar = (a.radius || L.circleR) + (a.working ? 11 : a.tokens != null ? 5 : 0);
-        const br = (b.radius || L.circleR) + (b.working ? 11 : b.tokens != null ? 5 : 0);
+        const ar = (a.radius || L.circleR) + 13;
+        const br = (b.radius || L.circleR) + 13;
         assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= ar + br, `${pageWidth}px: ${a.id} and ${b.id} rings do not overlap`);
       }
       for (let i = 0; i < L.labels.length; i += 1) for (let j = i + 1; j < L.labels.length; j += 1) {
@@ -357,7 +358,7 @@ test('responsive topology fits ticket lanes and keeps active agents above idle g
       }
       for (const box of L.labels) for (const node of L.nodes) {
         if (box.id === node.id) continue;
-        const radius = (node.radius || L.circleR) + (node.working ? 11 : node.tokens != null ? 5 : 0);
+        const radius = (node.radius || L.circleR) + 13;
         const dx = Math.max(box.x - node.x, 0, node.x - (box.x + box.width));
         const dy = Math.max(box.y - node.y, 0, node.y - (box.y + box.height));
         assert.ok(dx * dx + dy * dy >= radius * radius, `${pageWidth}px: ${box.kind} label clears ${node.id}`);
@@ -365,8 +366,21 @@ test('responsive topology fits ticket lanes and keeps active agents above idle g
       const crosses = (a, b, box) => a[1] === b[1]
         ? a[1] >= box.y && a[1] <= box.y + box.height && Math.max(a[0], b[0]) > box.x && Math.min(a[0], b[0]) < box.x + box.width
         : a[0] === b[0] && a[0] >= box.x && a[0] <= box.x + box.width && Math.max(a[1], b[1]) > box.y && Math.min(a[1], b[1]) < box.y + box.height;
-      for (const path of L.branchPaths) for (let i = 1; i < path.points.length; i += 1) {
-        for (const box of L.labels) assert.equal(crosses(path.points[i - 1], path.points[i], box), false, `${pageWidth}px: Jay path avoids ${box.kind}`);
+      for (const path of L.branchPaths) {
+        const targetId = L.branches.find(branch => String(branch.ticket.id) === String(path.ticket))?.ids[1];
+        for (let i = 1; i < path.points.length; i += 1) {
+          const a = path.points[i - 1], b = path.points[i];
+          for (const box of L.labels) assert.equal(crosses(a, b, box), false, `${pageWidth}px: Jay path avoids ${box.kind}`);
+          for (const node of L.nodes) {
+            if (node.human && i === 1) continue;
+            if (node.id === targetId) continue;
+            const dx = b[0] - a[0], dy = b[1] - a[1];
+            const t = Math.max(0, Math.min(1, ((node.x - a[0]) * dx + (node.y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+            const distance = Math.hypot(node.x - (a[0] + t * dx), node.y - (a[1] + t * dy));
+            const ring = (node.radius || L.circleR) + 13;
+            assert.ok(distance >= ring, `${pageWidth}px: Jay path ${path.ticket} clears ${node.id} ring`);
+          }
+        }
       }
       if ((pageWidth === 1280 && count <= 2 || pageWidth === 1920 && count <= 4) && seatsPerTicket === 4) {
         const activeIds = new Set(tickets.flatMap(ticket => L.branches.find(branch => branch.ticket.id === ticket.id)?.ids || []));
@@ -380,6 +394,11 @@ test('responsive topology fits ticket lanes and keeps active agents above idle g
       }
     }
   }
+  const stableTicket = { id: 'tkt_stable_radius', state: 'open', workspace: 'stable', request: 'Stable', hops: [{ agent: 'pm', started: now }] };
+  const stableAgents = Array.from({ length: 3 }, (_, i) => ({ id: `stable_${i}`, name: `stable_${i}`, column: 'build', working: i === 0 }));
+  const firstSize = circleLayout(stableAgents, [stableTicket], [], { minWidth: 912, minHeight: 455 }).circleR;
+  const afterWorkShift = circleLayout(stableAgents.map(agent => ({ ...agent, working: !agent.working })), [stableTicket], [], { minWidth: 912, minHeight: 455 }).circleR;
+  assert.equal(afterWorkShift, firstSize, 'working-state changes alone cannot resize circles');
 });
 
 test('the person is not also an agent, and unknown usage is not zero', () => {

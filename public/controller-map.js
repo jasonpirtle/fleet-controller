@@ -792,6 +792,7 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
   const activeTicketRows = ticketRows.filter(row => row.inUse);
   const activeTicketAgents = new Set(activeTicketRows.flatMap(row => row.ids.slice(1)));
   const activeNamed = list.filter(s => s.working && !s.seat && !activeTicketAgents.has(s.id));
+  const namedCapacity = list.filter(s => !s.seat).length;
   const laneMetrics = radius => {
     const cell = radius * 2 + 36;
     const maxSeats = Math.max(1, ...ticketRows.map(row => Math.min(4, Math.max(1, row.seatCount))));
@@ -799,22 +800,22 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
     const laneWidth = 28 + seatsPerRow * cell;
     const lanesPerRow = Math.max(1, Math.floor(width / laneWidth));
     const ticketRowCount = Math.ceil(ticketRows.length / lanesPerRow);
-    const activeLaneRows = Math.ceil(activeTicketRows.length / lanesPerRow);
-    const ticketRowHeight = row => Math.max(1, Math.ceil(row.seatCount / seatsPerRow)) * (radius * 2 + 74) + 36;
+    const ticketRowHeight = row => Math.max(1, Math.ceil(row.seatCount / seatsPerRow)) * (radius * 2 + 74) + 38;
     const ticketHeight = rows => {
       let h = 0;
       for (let i = 0; i < rows.length; i += lanesPerRow) h += Math.max(...rows.slice(i, i + lanesPerRow).map(ticketRowHeight));
       return h;
     };
-    const activeRows = Math.ceil(activeNamed.length / Math.max(1, Math.floor(width / cell)));
-    const activeHeight = radius * 2 + 82 + 44 + ticketHeight(activeTicketRows) + (activeNamed.length ? 38 + activeRows * (radius * 2 + 74) : 0);
-    return { cell, seatsPerRow, laneWidth, lanesPerRow, ticketRowCount, activeLaneRows, ticketRowHeight, ticketHeight, activeHeight };
+    const activeRows = Math.ceil(namedCapacity / Math.max(1, Math.floor(width / cell)));
+    const activeHeight = radius * 2 + 94 + ticketHeight(ticketRows) + (namedCapacity ? 46 + activeRows * (radius * 2 + 74) : 0);
+    return { cell, seatsPerRow, laneWidth, lanesPerRow, ticketRowCount, ticketRowHeight, ticketHeight, activeHeight };
   };
   let circleR = 34, metrics = laneMetrics(circleR);
   for (let radius = 60; radius >= 34; radius -= 1) {
     const attempt = laneMetrics(radius);
     if (attempt.activeHeight <= availableHeight) { circleR = radius; metrics = attempt; break; }
   }
+  const nextRadiusHeight = circleR < 60 ? laneMetrics(circleR + 1).activeHeight : null;
   const { cell, seatsPerRow, laneWidth, lanesPerRow, ticketRowHeight, ticketHeight } = metrics;
   const centerX = width / 2, jayY = circleR + 8, busY = jayY + circleR + 58;
   const nodes = [{ id: HUMAN, name: HUMAN_NAME, state: 'you', x: centerX, y: jayY, radius: Math.max(circleR, 39), human: true }];
@@ -827,7 +828,7 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
       const rowHeight = Math.max(...group.map(ticketRowHeight));
       group.forEach((row, laneIndex) => {
         const laneX = laneIndex * laneWidth, slots = [], firstIds = row.ids.slice(1);
-        const firstCenterY = cursorY + 48 + 12 + circleR;
+        const firstCenterY = cursorY + 48 + 14 + circleR;
         firstIds.forEach((id, j) => {
           const station = row.rowNodes.get(id) || byId.get(id);
           if (!station) return;
@@ -899,7 +900,7 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
     }
     return [{ ticket: link.ticket || null, kind: link.kind, points }];
   });
-  return { nodes, branches, routes, alias, labels, branchPaths, linkPaths, width, height, centerX, centerY: jayY, idleCount: idle.length, idleY, activeY: activeStartY, activeCount: activeNamed.length, circleR, seatOffset: 0, seatStep: cell, rowStep: circleR * 2 + 74, seatsPerRow, lanesPerRow, busY };
+  return { nodes, branches, routes, alias, labels, branchPaths, linkPaths, width, height, centerX, centerY: jayY, idleCount: idle.length, idleY, activeY: activeStartY, activeCount: activeNamed.length, circleR, inUseHeight: metrics.activeHeight, nextRadiusHeight, seatOffset: 0, seatStep: cell, rowStep: circleR * 2 + 74, seatsPerRow, lanesPerRow, busY };
 }
 
 /** Curve between circle rims; sent-back work gets a distinct bow. */
