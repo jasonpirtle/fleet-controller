@@ -635,12 +635,15 @@ kbd {
 /* ── Right Inspector ────────────────────────────── */
 .inspector {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   background: var(--bg-elev);
   min-height: 0;
+  min-width: 0;
   overflow: hidden;
 }
 .insp-head {
+  min-width: 0;
   padding: 16px 18px 14px;
   border-bottom: 1px solid var(--border);
   display: grid;
@@ -693,11 +696,11 @@ kbd {
 .insp-session-unavailable details { margin-top: 6px; }
 .insp-session-unavailable pre { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .insp-send-error { margin: 0; color: var(--crit); }
-.action-disabled-reason { display: block; font-size: 10px; color: var(--text-3); }
+.action-disabled-reason { display: block; margin: 0; font-size: 12px; color: var(--text-3); overflow-wrap: anywhere; }
 
 .kpi-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 .kpi {
@@ -727,6 +730,7 @@ kbd {
 
 /* Evidence feed */
 .insp-feed {
+  min-width: 0;
   padding: 14px 18px;
   overflow-y: auto;
   display: grid;
@@ -767,6 +771,7 @@ kbd {
 
 /* Risk-grouped action dock */
 .action-dock {
+  min-width: 0;
   padding: 14px 18px 16px;
   border-top: 1px solid var(--border);
   background: #0c0f15;
@@ -776,10 +781,10 @@ kbd {
 .action-group { display: grid; gap: 6px; }
 .action-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
-.action-grid.quad { grid-template-columns: repeat(4, 1fr); }
+.action-grid.quad { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .act-btn {
   display: flex;
   align-items: center;
@@ -794,7 +799,9 @@ kbd {
   font-weight: 500;
   cursor: pointer;
   transition: background 0.12s, border-color 0.12s, transform 0.06s;
-  white-space: nowrap;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .act-btn:hover { background: var(--surface-hover); border-color: var(--border-strong); }
 .act-btn:active, .act-btn.pressed { transform: scale(0.97); }
