@@ -109,9 +109,11 @@ test('topology labels and agent typography are large enough for the enlarged cir
 
 test('topology lens switch is keyboard-operable, remembers only known views, and Fit preserves readable scale', () => {
   assert.match(html, /id="topo-lens"/);
-  assert.match(controller, /const savedTopoLayout = localStorage\.getItem\('fleet-controller-topo-layout'\)/);
-  assert.match(controller, /\['map', 'pipelines', 'constellation'\]\.includes\(savedTopoLayout\).*'map'/);
-  assert.match(controller, /localStorage\.setItem\('fleet-controller-topo-layout', topoLayout\)/);
+  assert.match(controller, /const savedTopoLayout = localStorage\.getItem\('fleet-controller-topo-layout-v2'\)/);
+  assert.match(controller, /savedTopoLayout === null \? 'circles'/);
+  assert.match(controller, /localStorage\.setItem\('fleet-controller-topo-layout-v2', topoLayout\)/);
+  assert.match(controller, /const circleClock = setInterval\([\s\S]*?circleClock\?\.unref\?\.\(\)/);
+  assert.match(controller, /data-topo-lens="circles"/);
   assert.match(controller, /data-topo-lens="map"/);
   assert.match(controller, /data-topo-lens="pipelines"/);
   assert.match(controller, /data-topo-lens="constellation"/);

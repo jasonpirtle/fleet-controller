@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { ask } from '../public/controller-dialog.js';
 
 const on = {}, elements = new Map(), dialogs = [];
-const storage = new Map([['fleet-controller-topo-layout', 'unknown-layout']]);
+const storage = new Map([['fleet-controller-topo-layout', 'map']]);
 const element = () => {
   const el = {
     dataset: {}, style: {}, innerHTML: '', textContent: '', scrollTop: 0, returnValue: '',
@@ -36,6 +36,9 @@ const fakes = {
 };
 for (const [name, value] of Object.entries(fakes)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
 await import('../public/controller.js');
+on.keydown({ key: '2', target: {}, preventDefault() {} });
+assert.match(get('topo-lens').innerHTML, /id="topo-lens-circles"[^>]*aria-pressed="true"/, 'legacy Map preference opens on Circles');
+on.keydown({ key: '1', target: {}, preventDefault() {} });
 
 const press = key => on.keydown({ key, target: {}, preventDefault() {} });
 const choose = agent => on.click({ target: { closest: sel => (sel === '[data-agent]' ? { dataset: { agent } } : null) } });
@@ -163,11 +166,11 @@ test('sample agent filters and project picker work in Board and Topology without
   chooseFilter('project');
   choose('anvil');
   press('2');
-  assert.match(get('topo-lens').innerHTML, /id="topo-lens-map"[^>]*aria-pressed="true"/, 'unknown saved lens falls back to Map');
-  for (const lens of ['map', 'constellation', 'pipelines']) {
+  assert.match(get('topo-lens').innerHTML, /id="topo-lens-map"[^>]*aria-pressed="true"/, 'the new preference remembers a deliberate Map choice');
+  for (const lens of ['map', 'constellation', 'circles', 'pipelines']) {
     chooseLens(lens);
     assert.match(get('topo-lens').innerHTML, new RegExp(`id="topo-lens-${lens}"[^>]*aria-pressed="true"`));
-    assert.equal(storage.get('fleet-controller-topo-layout'), lens);
+    assert.equal(storage.get('fleet-controller-topo-layout-v2'), lens);
     assert.match(get('insp-head').innerHTML, /anvil/, 'changing topology view keeps the selected agent');
     assert.match(get('topo-agent-filters').innerHTML, /id="topology-filter-project"/);
   }

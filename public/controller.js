@@ -62,8 +62,8 @@ const handoffMessages = new Map(), resolvingHandoffs = new Set(), resolvedHandof
 let controllerMeta = { readOnly: false };
 let sampleConvos = () => [];
 let page = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'board';
-const savedTopoLayout = localStorage.getItem('fleet-controller-topo-layout');
-let topoLayout = ['map', 'pipelines', 'constellation'].includes(savedTopoLayout) ? savedTopoLayout : savedTopoLayout === null ? 'circles' : 'map';
+const savedTopoLayout = localStorage.getItem('fleet-controller-topo-layout-v2');
+let topoLayout = savedTopoLayout === null ? 'circles' : (['circles', 'map', 'pipelines', 'constellation'].includes(savedTopoLayout) ? savedTopoLayout : 'circles');
 let topoZoom = 'fit';
 let topoFocusTicket = null;
 let topoPanStart = null, topoPanMoved = false;
@@ -1924,7 +1924,7 @@ document.addEventListener('click', e => {
   if (row) return choose(Number(row.dataset.row));
   if (topoLens) {
     topoLayout = ['circles', 'map', 'pipelines', 'constellation'].includes(topoLens.dataset.topoLens) ? topoLens.dataset.topoLens : 'circles';
-    localStorage.setItem('fleet-controller-topo-layout', topoLayout);
+    localStorage.setItem('fleet-controller-topo-layout-v2', topoLayout);
     hideTopoHover();
     $('topo').scrollTop = $('topo').scrollLeft = 0;
     return draw();
@@ -2192,9 +2192,10 @@ try {
 
 await refresh();
 if (!SAMPLE) setInterval(() => { if (!document.hidden) refresh(); }, 5000);
-setInterval(() => {
+const circleClock = setInterval(() => {
   if (!document.hidden && page === 'topology' && topoLayout === 'circles') updateCircleClocks($('topo'));
 }, 1000);
+circleClock?.unref?.();
 function renderMapTopology() {
   const canvas = $('topo'), scrollTop = canvas.scrollTop, scrollLeft = canvas.scrollLeft;
   const topologyAll = filter.show === 'working' || filter.show === 'ateam'
