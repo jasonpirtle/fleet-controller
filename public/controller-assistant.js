@@ -13,6 +13,8 @@ const TOOL_ICON = {
 const OUT_MAX = 4000;
 const WIDE_QUERY = '(min-width: 1220px)';
 const STORAGE_KEY = 'fleetController.assistant.v1';
+const JAY_ASSISTANT_ID = 'cp-commander';
+const JAY_ASSISTANT_NAME = "Jay's PA";
 
 const seg = encodeURIComponent;
 const clock = at => {
@@ -123,6 +125,7 @@ export function createAssistant({
   getShell,
   getStations,
   getRoster = () => (getStations() || []).filter(s => !s.seat),
+  getContext = () => [],
   getPermissions = () => [],
   contextReadFailed = () => false,
   onPermissionResolved = () => {},
@@ -145,6 +148,7 @@ export function createAssistant({
 } = {}) {
   const chats = new Map();
   let isOpen = false;
+  let jayAssistantMode = false;
   let tabOrder = [];
   let primaryId = null;
   let secondaryId = null;
@@ -180,6 +184,7 @@ export function createAssistant({
       if (typeof saved.secondaryId === 'string') secondaryId = saved.secondaryId;
       if (typeof saved.splitEnabled === 'boolean') splitEnabled = saved.splitEnabled;
       if (typeof saved.wideMode === 'boolean') wideMode = saved.wideMode;
+      if (typeof saved.jayAssistantMode === 'boolean') jayAssistantMode = saved.jayAssistantMode;
       if (saved.drafts && typeof saved.drafts === 'object') {
         for (const [id, text] of Object.entries(saved.drafts)) {
           if (typeof text === 'string' && text) ensureChat(id).draft = text;
@@ -194,7 +199,7 @@ export function createAssistant({
       const drafts = {};
       for (const [id, c] of chats.entries()) if (c.draft) drafts[id] = c.draft;
       storage?.setItem?.(STORAGE_KEY, JSON.stringify({
-        isOpen, tabOrder, primaryId, secondaryId, splitEnabled, wideMode, drafts,
+        isOpen, tabOrder, primaryId, secondaryId, splitEnabled, wideMode, jayAssistantMode, drafts,
       }));
     } catch { /* ignore storage errors */ }
   }
@@ -236,6 +241,58 @@ export function createAssistant({
 
   const stationOf = id => (getStations() || []).find(s => s.id === id) || null;
   const roster = () => getRoster() || [];
+  const contextTime = value => typeof value === 'number' ? value : Date.parse(value || '') || 0;
+  function jayAssistantStation(base = stationOf(JAY_ASSISTANT_ID)) {
+    if (!base) return null;
+    const rows = (getContext() || []).filter(row => row.agent === JAY_ASSISTANT_ID);
+    rows.sort((a, b) => Number(Boolean(b.session_id && !b.idle)) - Number(Boolean(a.session_id && !a.idle))
+      || contextTime(b.last_at) - contextTime(a.last_at));
+    const row = rows[0] || null;
+    const lastAt = contextTime(row?.last_at);
+    return {
+      ...base,
+      name: JAY_ASSISTANT_NAME,
+      session: row?.session_id || null,
+      tokens: row?.tokens ?? null,
+      tokensKnown: row?.tokens !== null && row?.tokens !== undefined,
+      limit: row?.limit || 150_000,
+      lastAt,
+      activityAt: lastAt,
+      previous: null,
+    };
+  }
+  function syncJayAssistant(stations, reset = false) {
+    const base = stations.find(s => s.id === JAY_ASSISTANT_ID) || null;
+    const own = jayAssistantStation(base);
+    const chat = ensureChat(JAY_ASSISTANT_ID);
+    const sessionId = own?.session || null;
+    const changed = reset || chat.sessionId !== sessionId
+      || (!sessionId && (chat.messages.length || chat.previousSessions.length || chat.pendingSends.length));
+    if (changed) {
+      chat.sessionId = sessionId;
+      chat.messages = [];
+      chat.loaded = !sessionId;
+      chat.loading = false;
+      chat.loadError = '';
+      chat.previousSessions = [];
+      chat.expectedNewSessionIds.clear();
+      chat.autoRotated = null;
+      chat.pendingClear = false;
+      chat.pendingClearSessionId = null;
+      chat.pendingSends = [];
+      chat.liveStream = null;
+      chat.activeLaunch = null;
+      chat.waitingMessageIds.clear();
+      chat.lastSyncKey = '';
+    }
+    if (chat.previousSessions.length) chat.previousSessions = [];
+    if (!sessionId) {
+      chat.loaded = true;
+      chat.loading = false;
+      chat.loadError = '';
+    }
+    return own;
+  }
   const visiblePaneIds = () => {
     if (!isOpen || !tabOrder.length) return [];
     const primary = tabOrder.includes(primaryId) ? primaryId : tabOrder[0];
@@ -368,7 +425,12 @@ export function createAssistant({
   }
 
   function syncStations(stations, now = Date.now()) {
-    const list = stations || [];
+    let list = stations || [];
+    if (jayAssistantMode) {
+      const own = syncJayAssistant(list);
+      list = list.filter(s => s.id !== JAY_ASSISTANT_ID);
+      if (own) list.push(own);
+    }
     for (const s of list) {
       const chat = ensureChat(s.id);
       const prevKnownSid = chat.sessionId;
@@ -523,6 +585,7 @@ export function createAssistant({
   }
 
   function openPanel({ focus = true } = {}) {
+    jayAssistantMode = false;
     isOpen = true;
     if (!tabOrder.length) {
       const list = roster();
@@ -550,6 +613,38 @@ export function createAssistant({
     }
   }
 
+  function openJayAssistant() {
+    jayAssistantMode = true;
+    isOpen = true;
+    const list = roster();
+    const own = syncJayAssistant(list, true);
+    const chat = ensureChat(JAY_ASSISTANT_ID);
+    tabOrder = [JAY_ASSISTANT_ID];
+    primaryId = JAY_ASSISTANT_ID;
+    secondaryId = null;
+    splitEnabled = false;
+    focusedPane = 'primary';
+    multiMode = false;
+    markReadVisible();
+    savePersisted();
+    updateHeaderControls();
+    if (chat.sessionId && !chat.loaded) fetchSessionMessages(JAY_ASSISTANT_ID, chat.sessionId);
+    ensurePollTimer();
+    render();
+    scrollPanelIntoViewIfNarrow();
+    if (own) {
+      const ta = getRoot?.()?.querySelector?.(`.chat-pane[data-chat-agent="${CSS.escape(JAY_ASSISTANT_ID)}"] textarea`);
+      ta?.focus?.();
+      const len = ta?.value?.length || 0;
+      ta?.setSelectionRange?.(len, len);
+    }
+  }
+
+  function toggleJayAssistant() {
+    if (isOpen && jayAssistantMode) return closePanel();
+    return openJayAssistant();
+  }
+
   function closePanel() {
     isOpen = false;
     ensurePollTimer();
@@ -559,6 +654,7 @@ export function createAssistant({
 
   function openAgent(agentId, { fromAction = true, prefillError = true } = {}) {
     if (!agentId) return;
+    jayAssistantMode = false;
     const s = stationOf(agentId);
     const chat = ensureChat(agentId);
     if (s?.session && !chat.sessionId) chat.sessionId = s.session;
@@ -991,9 +1087,9 @@ export function createAssistant({
   }
 
   function renderPane(agentId, slot, now, showPin) {
-    const s = stationOf(agentId);
+    const s = jayAssistantMode && agentId === JAY_ASSISTANT_ID ? jayAssistantStation() : stationOf(agentId);
     const chat = ensureChat(agentId);
-    const name = s?.name || agentId;
+    const name = jayAssistantMode && agentId === JAY_ASSISTANT_ID ? JAY_ASSISTANT_NAME : s?.name || agentId;
     const job = s?.job || '';
     const state = s?.state || 'idle';
     const pct = pctUsed(s);
@@ -1004,7 +1100,7 @@ export function createAssistant({
     const sidText = chat.sessionId || s?.session || '';
     const sessionReadFailed = Boolean(contextReadFailed(agentId));
     const seatReadOnly = Boolean(s?.seat);
-    const permissionCards = permissionsFor(agentId, chat, s).map(p => `<div class="chat-permission" role="group" aria-label="Permission request">
+    const permissionCards = (jayAssistantMode && agentId === JAY_ASSISTANT_ID ? [] : permissionsFor(agentId, chat, s)).map(p => `<div class="chat-permission" role="group" aria-label="Permission request">
       <span class="chat-permission-title">${h(p.title || 'An agent is asking to use a tool.')}</span>
       <span class="chat-permission-actions"><button type="button" class="chat-mini-btn" data-reply-permission="${h(p.id)}" data-permission-agent="${h(agentId)}" data-allow="true">Allow</button><button type="button" class="chat-mini-btn danger" data-reply-permission="${h(p.id)}" data-permission-agent="${h(agentId)}" data-allow="false">Deny</button></span>
     </div>`).join('');
@@ -1053,7 +1149,7 @@ export function createAssistant({
     } else if (chat.loadError && !chat.messages.length) {
       threadHtml += `<div class="chat-empty-note bad">The session could not be read: ${h(chat.loadError)} <button type="button" class="chat-mini-btn" data-retry-load="${h(agentId)}">Retry</button></div>`;
     } else if (!chat.messages.length && !chat.pendingSends.length && !chat.liveStream) {
-      threadHtml += `<div class="chat-empty-note">${sessionReadFailed ? 'The session could not be read.' : sidText ? 'No messages in this session yet.' : 'No session yet.'}</div>`;
+      threadHtml += `<div class="chat-empty-note">${sessionReadFailed ? 'The session could not be read.' : sidText ? 'No messages in this session yet.' : jayAssistantMode && agentId === JAY_ASSISTANT_ID ? "Jay's PA has no standing session in /api/context yet." : 'No session yet.'}</div>`;
     } else {
       threadHtml += chat.messages.map(m => renderMessage(m, chat, agentId)).join('');
     }
@@ -1214,31 +1310,36 @@ export function createAssistant({
 
     const pickerOptions = stations.map(s => `<option value="${h(s.id)}"${s.id === pickerAgent ? ' selected' : ''}>${h(s.name)}${s.job ? ` (${h(s.job)})` : ''} — ${h(s.working ? 'working' : HEALTH[s.state] || s.state)}</option>`).join('');
 
-    const panesHtml = vis.length
-      ? vis.map((id, idx) => renderPane(id, idx === 0 ? 'primary' : 'secondary', now, tabOrder.length >= 2 && isWideViewport())).join('')
-      : '<div class="chat-empty-panel"><p>Double-click an agent on the board, press Enter on a selected card, or pick an agent above to open its warm session.</p></div>';
+    const ownStation = jayAssistantMode ? jayAssistantStation(stations.find(s => s.id === JAY_ASSISTANT_ID) || null) : null;
+    const panesHtml = jayAssistantMode
+      ? ownStation
+        ? renderPane(JAY_ASSISTANT_ID, 'primary', now, false)
+        : `<div class="jay-pa-unavailable" role="status"><h3>${h(JAY_ASSISTANT_NAME)} is unavailable</h3><p>cp-commander is not listed in /api/agents. No other agent's chat is shown.</p></div>`
+      : vis.length
+        ? vis.map((id, idx) => renderPane(id, idx === 0 ? 'primary' : 'secondary', now, tabOrder.length >= 2 && isWideViewport())).join('')
+        : '<div class="chat-empty-panel"><p>Double-click an agent on the board, press Enter on a selected card, or pick an agent above to open its warm session.</p></div>';
 
-    const nextHtml = `<div class="assistant-shell">
+    const nextHtml = `<div class="assistant-shell${jayAssistantMode ? ' jay-pa-mode' : ''}">
       <div class="assistant-topbar">
         <div class="assistant-title-row">
-          <h2>Assistant</h2>
-          <div class="assistant-picker">
+          <h2>${jayAssistantMode ? h(JAY_ASSISTANT_NAME) : 'Assistant'}</h2>
+          ${jayAssistantMode ? '' : `<div class="assistant-picker">
             <label class="visually-hidden" for="assistant-agent-pick">Open agent chat</label>
             <select id="assistant-agent-pick" data-agent-picker>
               <option value="">Open agent…</option>
               ${pickerOptions}
             </select>
-          </div>
+          </div>`}
         </div>
         <div class="assistant-tools">
-          <button type="button" class="chat-mini-btn${multiMode ? ' active' : ''}" data-toggle-multi aria-pressed="${String(multiMode)}">Ask several${multiSelected.size ? ` (${multiSelected.size})` : ''}</button>
+          ${jayAssistantMode ? '' : `<button type="button" class="chat-mini-btn${multiMode ? ' active' : ''}" data-toggle-multi aria-pressed="${String(multiMode)}">Ask several${multiSelected.size ? ` (${multiSelected.size})` : ''}</button>
           ${canSplit ? `<button type="button" class="chat-mini-btn${splitEnabled ? ' active' : ''}" data-toggle-split aria-pressed="${String(splitEnabled)}" title="Show two chats side by side on wide screens">${splitEnabled ? 'Side by side' : 'Single pane'}</button>` : ''}
-          <button type="button" class="chat-mini-btn${wideMode ? ' active' : ''}" data-toggle-wide aria-pressed="${String(wideMode)}" title="Toggle wider panel">${wideMode ? 'Standard' : 'Wider'}</button>
+          <button type="button" class="chat-mini-btn${wideMode ? ' active' : ''}" data-toggle-wide aria-pressed="${String(wideMode)}" title="Toggle wider panel">${wideMode ? 'Standard' : 'Wider'}</button>`}
           <button type="button" class="chat-mini-btn" data-close-assistant aria-label="Close assistant panel">Close ×</button>
         </div>
       </div>
-      <div class="chat-tablist" role="tablist" aria-label="Open agent chats">${tabsHtml || '<span class="sub-note">No open agent chats</span>'}</div>
-      ${renderMultiDrawer(stations)}
+      ${jayAssistantMode ? '' : `<div class="chat-tablist" role="tablist" aria-label="Open agent chats">${tabsHtml || '<span class="sub-note">No open agent chats</span>'}</div>`}
+      ${jayAssistantMode ? '' : renderMultiDrawer(stations)}
       <div class="chat-panes${vis.length > 1 ? ' is-split' : ''}">${panesHtml}</div>
     </div>`;
 
@@ -1479,8 +1580,10 @@ export function createAssistant({
 
   return {
     openPanel,
+    openJayAssistant,
     closePanel,
     togglePanel: () => (isOpen ? closePanel() : openPanel()),
+    toggleJayAssistant,
     openAgent,
     selectTab,
     closeTab,
@@ -1494,6 +1597,7 @@ export function createAssistant({
     destroy,
     getState: () => ({
       isOpen,
+      jayAssistantMode,
       tabOrder: [...tabOrder],
       primaryId,
       secondaryId,

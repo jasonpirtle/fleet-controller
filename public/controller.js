@@ -80,6 +80,7 @@ const assistant = createAssistant({
   getUnreadBadge: () => $('assistant-unread'),
   getShell: () => document.querySelector('.shell'),
   getStations: () => view?.all || [],
+  getContext: () => data.context || [],
   getPermissions: () => view?.d?.permissions || [],
   contextReadFailed: () => errors.includes('context'),
   isSample: () => SAMPLE,
@@ -1956,7 +1957,7 @@ document.addEventListener('click', e => {
   }
   if (tab) return show(tab.dataset.view);
   if (on('#new-ticket')) return newTicket();
-  if (on('#open-assistant')) return assistant.togglePanel();
+  if (on('#open-assistant')) return assistant.toggleJayAssistant();
   if (on('#open-palette')) return openPalette();
   if (on('#test-mode')) return toggleTestMode();
   if (on('#simulate')) {
