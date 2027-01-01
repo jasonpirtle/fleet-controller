@@ -236,7 +236,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   on.click({ target: { closest: sel => sel === '#test-mode' ? {} : null } });
   assert.equal(fakes.location.assigned, '/?sample=#activity');
   assert.ok(reads.includes('/agents/human-supervisor/inbox'));
-  assert.equal(intervals.length, 1);
+  assert.equal(intervals.length, 2);
   assert.equal(fakes.document.title, '(4) Fleet Controller');
   assert.equal(get('connection').textContent, 'Connected');
   assert.ok(get('triage').innerHTML.includes('Needs Jay <span class="count-pill">4</span>'));
@@ -259,6 +259,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   const press = key => on.keydown({ key, target: {}, preventDefault() {} });
   assert.ok(get('board').innerHTML.includes('data-agent="anvil"'));
   press('2');
+  on.click({ target: { closest: selector => selector === '[data-topo-lens]' ? { dataset: { topoLens: 'map' } } : null } });
   const filterOrder = ['working', 'active', 'project', 'ateam', 'all'];
   const boardFilters = get('show-chips').innerHTML, topoFilters = get('topo-agent-filters').innerHTML;
   const orderIndexes = filterOrder.map(id => boardFilters.indexOf(`id="board-filter-${id}"`));
@@ -276,6 +277,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   chooseFilter('working');
   assert.match(get('show-chips').innerHTML, /class="chip active" id="board-filter-working"/);
   press('2');
+  on.click({ target: { closest: selector => selector === '[data-topo-lens]' ? { dataset: { topoLens: 'map' } } : null } });
   assert.match(get('topo-agent-filters').innerHTML, /class="chip active" id="topology-filter-working"/);
   assert.match(get('board').innerHTML, /seat:app:tkt_seat_app/);
   assert.match(get('topo').innerHTML, /seat:app:tkt_seat_app/);
@@ -287,6 +289,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.doesNotMatch(get('board').innerHTML, /seat:documentation-reference-architecture:tkt_seat_docs/);
   assert.match(get('show-chips').innerHTML, /class="chip active" id="board-filter-project"/);
   press('2');
+  on.click({ target: { closest: selector => selector === '[data-topo-lens]' ? { dataset: { topoLens: 'map' } } : null } });
   assert.match(get('topo-agent-filters').innerHTML, /class="chip active" id="topology-filter-project"/);
   assert.ok(topologyNode(appSeat));
   assert.equal(topologyNode(docsSeat), '');
@@ -343,6 +346,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.ok(!boardCard('fe-agent').includes('tkt_seat_app'));
   assert.match(get('tally').textContent, /^6 working/);
   on.keydown({ key: '2', target: {}, preventDefault() {} });
+  on.click({ target: { closest: selector => selector === '[data-topo-lens]' ? { dataset: { topoLens: 'map' } } : null } });
   assert.ok(get('topo').innerHTML.includes('<svg viewBox='));
   assert.match(get('topo').innerHTML, /<svg viewBox="0 0 \d+ \d+" id="topoSvg" width="\d+" height="\d+"/);
   assert.match(get('topo').innerHTML, /class="t-avatar-circle"[^>]*r="[3-6]\d"/);

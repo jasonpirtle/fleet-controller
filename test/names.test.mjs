@@ -189,6 +189,7 @@ test('shows Jay, Needs Jay, each agent job, handles an agent with no role, escap
 
   // Topology: Jay node, agent job lines, no-role node has no job line, no "You" label, hostile text escaped.
   on.keydown({ key: '2', target: {}, preventDefault() {} });
+  on.click({ target: { closest: selector => selector === '[data-topo-lens]' ? { dataset: { topoLens: 'map' } } : null } });
   const topo = get('topo').innerHTML;
   assert.ok(topo.includes('>Jay</text>') && topo.includes('aria-label="Jay, Requests and answers"'));
   assert.ok(topo.includes('aria-label="claude, senior engineer'));

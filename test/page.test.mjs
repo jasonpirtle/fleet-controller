@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { ask } from '../public/controller-dialog.js';
 
 const on = {}, elements = new Map(), dialogs = [];
-const storage = new Map([['fleet-controller-topo-layout', 'unknown-layout']]);
+const storage = new Map([['fleet-controller-topo-layout', 'map']]);
 const element = () => {
   const el = {
     dataset: {}, style: {}, innerHTML: '', textContent: '', scrollTop: 0, returnValue: '',
@@ -36,6 +36,9 @@ const fakes = {
 };
 for (const [name, value] of Object.entries(fakes)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
 await import('../public/controller.js');
+on.keydown({ key: '2', target: {}, preventDefault() {} });
+assert.match(get('topo-lens').innerHTML, /id="topo-lens-circles"[^>]*aria-pressed="true"/, 'legacy Map preference opens on Circles');
+on.keydown({ key: '1', target: {}, preventDefault() {} });
 
 const press = key => on.keydown({ key, target: {}, preventDefault() {} });
 const choose = agent => on.click({ target: { closest: sel => (sel === '[data-agent]' ? { dataset: { agent } } : null) } });
@@ -57,6 +60,7 @@ test('a card and a node show working, blocked, or both, in words and in signs', 
   const want = { anvil: [true, false], agy: [true, false], wire: [false, true], forge: [true, true], 'opencode-pm': [false, false] };
   for (const [view, find, outline] of [['1', card, 'is-working'], ['2', node, ' working']]) {
     press(view);
+    if (view === '2') on.click({ target: { closest: selector => selector === '[data-topo-lens]' ? { dataset: { topoLens: 'map' } } : null } });
     for (const [id, [working, blocked]] of Object.entries(want)) {
       const html = find(id);
       assert.deepEqual(has(html, outline, '>Working', 'blocked', view === '2' ? 't-alert-mark' : 'stop-sign', 'Blocked'), [working, working, blocked, view === '2' ? (blocked || id === 'agy') : blocked, blocked], `${id} in view ${view}`);
@@ -73,6 +77,7 @@ test('a card and a node show working, blocked, or both, in words and in signs', 
     assert.ok(card(id).includes(`Stage:</span> ${workspace === 'sample-api' ? 'build' : 'test'}`));
   }
   press('2');
+  on.click({ target: { closest: selector => selector === '[data-topo-lens]' ? { dataset: { topoLens: 'map' } } : null } });
   for (const [workspace, ticket] of [['sample-api', 'tkt_sample1'], ['sample-web', 'tkt_sample5']]) {
     const id = `seat:${workspace}:${ticket}`, html = topologyNode(id);
     assert.ok(html.includes('class="t-circle-name"'));
@@ -161,11 +166,11 @@ test('sample agent filters and project picker work in Board and Topology without
   chooseFilter('project');
   choose('anvil');
   press('2');
-  assert.match(get('topo-lens').innerHTML, /id="topo-lens-map"[^>]*aria-pressed="true"/, 'unknown saved lens falls back to Map');
-  for (const lens of ['map', 'constellation', 'pipelines']) {
+  assert.match(get('topo-lens').innerHTML, /id="topo-lens-map"[^>]*aria-pressed="true"/, 'the new preference remembers a deliberate Map choice');
+  for (const lens of ['map', 'constellation', 'circles', 'pipelines']) {
     chooseLens(lens);
     assert.match(get('topo-lens').innerHTML, new RegExp(`id="topo-lens-${lens}"[^>]*aria-pressed="true"`));
-    assert.equal(storage.get('fleet-controller-topo-layout'), lens);
+    assert.equal(storage.get('fleet-controller-topo-layout-v2'), lens);
     assert.match(get('insp-head').innerHTML, /anvil/, 'changing topology view keeps the selected agent');
     assert.match(get('topo-agent-filters').innerHTML, /id="topology-filter-project"/);
   }
