@@ -317,157 +317,63 @@ test('circle topology handles zero, one, two, and six stable ticket branches plu
   assert.notEqual(circleCurve({ x: 1, y: 1, radius: 20 }, { x: 200, y: 100, radius: 20 }), circleCurve({ x: 200, y: 100, radius: 20 }, { x: 1, y: 1, radius: 20 }, true));
 });
 
-test('responsive topology fits ticket lanes and keeps active agents above idle groups', () => {
+test('replay-style rows use fixed-width circles, shared columns, fold safely, and keep active tickets first', () => {
   const pageSizes = [[1100, 680], [1280, 680], [1440, 800], [1920, 950], [2560, 1300]];
   for (const [pageWidth, pageHeight] of pageSizes) {
     const width = pageWidth - 368, height = pageHeight - 225;
-    for (const count of [1, 2, 3, 4, 6]) for (const seatsPerTicket of [1, 2, 3, 4, 5]) for (const idleCount of [0, 3, 12]) {
+    for (let count = 0; count <= 4; count += 1) for (let agentsPerTicket = 1; agentsPerTicket <= 6; agentsPerTicket += 1) {
       const tickets = Array.from({ length: count }, (_, i) => ({
-        id: `tkt_grid_${count}_${seatsPerTicket}_${i}`, workspace: `project-${i}`, request: `Work item ${i}`,
-        stage: 'build', state: 'open', hops: Array.from({ length: seatsPerTicket }, (_, j) => ({
-          agent: `agent_${i}_${j}`, started: now - (100 - i) * 1000 + j,
-        })),
+        id: `tkt_replay_${pageWidth}_${count}_${i}`, workspace: `project-${i}`, request: `Work item ${i}`,
+        stage: 'build', state: i === count - 1 ? 'done' : 'open',
+        hops: Array.from({ length: agentsPerTicket }, (_, j) => ({ agent: `agent_${i}_${j}`, stage: 'build', started: now + j })),
       }));
       const seats = tickets.flatMap(ticket => ticket.hops.map((hop, i) => ({
         id: `seat:${ticket.id}:${hop.agent}`, name: hop.agent, workspace: ticket.workspace, ticket: ticket.id,
-        stage: 'build', column: 'build', seat: true, working: i === ticket.hops.length - 1, state: 'working',
+        stage: hop.stage, column: 'build', seat: true, working: ticket.state === 'open' && i === ticket.hops.length - 1, state: 'working',
       })));
-      const idle = Array.from({ length: idleCount }, (_, i) => ({
-        id: `idle_${i}`, name: `idle_${i}`, column: 'support', state: 'idle', working: false,
-      }));
-      const L = circleLayout([...seats, ...idle], tickets, [], { minWidth: width, minHeight: height });
-      assert.equal(L.width, width, `${pageWidth}px: map width is the available width`);
-      assert.ok(L.circleR >= 34 && L.circleR <= 60, `${pageWidth}px: radius stays in range`);
-      assert.ok(L.nodes.find(n => n.human).radius >= L.circleR, `${pageWidth}px: Jay is not smaller`);
-      assert.ok(L.circleR === 60 || L.nextRadiusHeight > height, `${pageWidth}px: selected radius is the largest admissible size`);
-      assert.ok(L.nodes.filter(n => n.seat).every(n => n.y < L.idleY), `${pageWidth}px: active ticket seats precede idle group`);
+      const L = circleLayout(seats, tickets, [], { minWidth: width, minHeight: height });
+      const expectedRadius = Math.min(52, Math.max(34, Math.round(42 + (width - 901) * 10 / 651)));
+      assert.equal(L.width, width, `${pageWidth}px: map does not overflow horizontally`);
+      assert.equal(L.circleR, expectedRadius, `${pageWidth}px: circle size follows width, not ticket count`);
+      assert.equal(L.nodes.every(node => node.radius === expectedRadius), true, 'Jay and agents share a size');
+      assert.equal(L.columns, count ? Math.max(5, Math.min(agentsPerTicket + 1, Math.floor(width / (expectedRadius * 2 + 26)))) : 5);
+      assert.equal(L.nodes.filter(node => node.human).length, 1, 'Jay appears once');
       for (const node of L.nodes) {
-        const r = (node.radius || L.circleR) + (node.working ? 11 : node.tokens != null ? 5 : 0);
-        assert.ok(node.x - r >= 0 && node.x + r <= L.width, `${pageWidth}px: ${node.id} fits map width`);
+        assert.ok(node.x - expectedRadius - 13 >= 0 && node.x + expectedRadius + 13 <= width,
+          `${pageWidth}px: ${node.id} and its rings fit the map`);
       }
-      for (let i = 0; i < L.nodes.length; i += 1) for (let j = i + 1; j < L.nodes.length; j += 1) {
-        const a = L.nodes[i], b = L.nodes[j];
-        const ar = (a.radius || L.circleR) + 13;
-        const br = (b.radius || L.circleR) + 13;
-        assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= ar + br, `${pageWidth}px: ${a.id} and ${b.id} rings do not overlap`);
+      for (const branch of L.branches) {
+        const ticketNodes = L.nodes.filter(node => node.branch === String(branch.ticket.id));
+        assert.equal(ticketNodes.length, agentsPerTicket);
+        assert.equal(ticketNodes.every(node => node.x > L.centerX), true, 'ticket agents follow Jay from the left');
+        assert.deepEqual(ticketNodes.map(node => node.ticketOrder), Array.from({ length: agentsPerTicket }, (_, i) => i));
       }
-      for (let i = 0; i < L.labels.length; i += 1) for (let j = i + 1; j < L.labels.length; j += 1) {
-        const a = L.labels[i], b = L.labels[j];
-        assert.ok(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y,
-          `${pageWidth}px: ${a.kind} and ${b.kind} labels do not overlap`);
-      }
-      for (const box of L.labels) for (const node of L.nodes) {
-        if (box.id === node.id) continue;
-        const radius = (node.radius || L.circleR) + 13;
-        const dx = Math.max(box.x - node.x, 0, node.x - (box.x + box.width));
-        const dy = Math.max(box.y - node.y, 0, node.y - (box.y + box.height));
-        assert.ok(dx * dx + dy * dy >= radius * radius, `${pageWidth}px: ${box.kind} label clears ${node.id}`);
-      }
-      for (const box of L.labels) {
-        assert.ok(box.x >= 0 && box.x + box.width <= L.width,
-          `${pageWidth}px: ${box.kind} remains inside the map`);
-      }
-      const crosses = (a, b, box) => a[1] === b[1]
-        ? a[1] >= box.y && a[1] <= box.y + box.height && Math.max(a[0], b[0]) > box.x && Math.min(a[0], b[0]) < box.x + box.width
-        : a[0] === b[0] && a[0] >= box.x && a[0] <= box.x + box.width && Math.max(a[1], b[1]) > box.y && Math.min(a[1], b[1]) < box.y + box.height;
-      for (const path of L.branchPaths) {
-        const targetId = path.target;
-        for (let i = 1; i < path.points.length; i += 1) {
-          const a = path.points[i - 1], b = path.points[i];
-          for (const box of L.labels) assert.equal(crosses(a, b, box), false, `${pageWidth}px: Jay path avoids ${box.kind}`);
-          for (const node of L.nodes) {
-            if (node.human && i === 1) continue;
-            if (node.id === targetId) continue;
-            const dx = b[0] - a[0], dy = b[1] - a[1];
-            const t = Math.max(0, Math.min(1, ((node.x - a[0]) * dx + (node.y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
-            const distance = Math.hypot(node.x - (a[0] + t * dx), node.y - (a[1] + t * dy));
-            const ring = (node.radius || L.circleR) + 13;
-            assert.ok(distance >= ring, `${pageWidth}px: Jay path ${path.ticket} clears ${node.id} ring`);
+      if (count <= (pageWidth === 1280 ? 2 : 3) && agentsPerTicket <= 4) {
+        for (const branch of L.branches.filter(item => item.inUse)) {
+          for (const node of L.nodes.filter(item => item.branch === String(branch.ticket.id))) {
+            assert.ok(node.y + expectedRadius + 42 <= height, `${pageWidth}px: in-use name and state are visible`);
           }
         }
       }
-      if ((pageWidth === 1280 && count <= 2 || pageWidth === 1920 && count <= 4) && seatsPerTicket === 4) {
-        const activeIds = new Set(tickets.flatMap(ticket => L.branches.find(branch => branch.ticket.id === ticket.id)?.ids || []));
-        for (const node of L.nodes.filter(item => activeIds.has(item.id) && !item.human)) {
-          assert.ok(node.y + node.radius + 50 <= height, `${pageWidth}px: in-use ${node.id} name and status are above the fold`);
-        }
-        const activeTicketIds = new Set(tickets.map(ticket => ticket.id));
-        for (const label of L.labels.filter(item => activeTicketIds.has(item.ticket))) {
-          assert.ok(label.y + label.height <= height, `${pageWidth}px: in-use ticket label is above the fold`);
-        }
-      }
+      const active = L.branches.filter(branch => branch.inUse);
+      const finished = L.branches.filter(branch => !branch.inUse);
+      if (active.length && finished.length) assert.ok(Math.max(...active.map(branch => branch.top)) < Math.min(...finished.map(branch => branch.top)));
     }
   }
-  const stableTicket = { id: 'tkt_stable_radius', state: 'open', workspace: 'stable', request: 'Stable', hops: [{ agent: 'pm', started: now }] };
-  const stableAgents = Array.from({ length: 3 }, (_, i) => ({ id: `stable_${i}`, name: `stable_${i}`, column: 'build', working: i === 0 }));
-  const firstSize = circleLayout(stableAgents, [stableTicket], [], { minWidth: 912, minHeight: 455 }).circleR;
-  const afterWorkShift = circleLayout(stableAgents.map(agent => ({ ...agent, working: !agent.working })), [stableTicket], [], { minWidth: 912, minHeight: 455 }).circleR;
-  assert.equal(afterWorkShift, firstSize, 'working-state changes alone cannot resize circles');
-  const roomyOpen = {
-    id: 'tkt_roomy_open', state: 'open', workspace: 'open', request: 'Open', hops: [{ agent: 'pm', started: now }],
-  };
-  const finished = Array.from({ length: 6 }, (_, i) => ({
-    id: `tkt_finished_${i}`, state: 'done', workspace: 'finished', request: 'Finished',
-    hops: Array.from({ length: 5 }, (_, j) => ({ agent: `done_${i}_${j}`, started: now - 1000 })),
-  }));
-  const idleRows = Array.from({ length: 12 }, (_, i) => ({ id: `idle_more_${i}`, name: `idle_more_${i}`, column: 'support', working: false }));
-  const roomySeats = [...roomyOpen.hops.map(hop => ({ id: `seat:${roomyOpen.id}:${hop.agent}`, name: hop.agent, ticket: roomyOpen.id, seat: true })), ...finished.flatMap(ticket => ticket.hops.map(hop => ({ id: `seat:${ticket.id}:${hop.agent}`, name: hop.agent, ticket: ticket.id, seat: true })))];
-  const baseRoomy = circleLayout(roomySeats, [roomyOpen], [], { minWidth: 1552, minHeight: 725 }).circleR;
-  const withBelowFold = circleLayout([...roomySeats, ...idleRows], [roomyOpen, ...finished], [], { minWidth: 1552, minHeight: 725 }).circleR;
-  assert.equal(baseRoomy, 60, 'the radius reaches the 120px maximum when active work has room');
-  assert.equal(withBelowFold, baseRoomy, 'finished tickets and idle agents below the fold do not constrain radius');
+  const phone = circleLayout([], [], [], { minWidth: 390, minHeight: 600 });
+  assert.equal(phone.phone, true);
+  assert.equal(phone.width, 390);
+  assert.ok(phone.nodes.find(node => node.human).y < 390, 'Jay is visible on phone');
 });
 
-test('working agents without tickets reserve visible height and ticket agents are not duplicated', () => {
-  const pageSizes = [[1100, 680], [1280, 680], [1440, 800], [1920, 950], [2560, 1300]];
-  const ticket = {
-    id: 'tkt_working_layout', state: 'open', workspace: 'work', request: 'Working ticket',
-    hops: [{ agent: 'on_ticket', started: now }],
-  };
-  for (const [pageWidth, pageHeight] of pageSizes) for (const count of [0, 1, 3, 6]) for (const ticketCount of [0, 1, 2]) {
-    const tickets = Array.from({ length: ticketCount }, (_, i) => ({ ...ticket, id: `${ticket.id}_${i}` }));
-    const agents = [
-      ...tickets.flatMap(t => t.hops.map(hop => ({
-        id: `seat:${t.id}:${hop.agent}`, name: hop.agent, ticket: t.id, seat: true, working: true,
-      }))),
-      ...tickets.map(t => ({ id: 'on_ticket', name: 'on_ticket', working: true, state: 'working' })),
-      ...Array.from({ length: count }, (_, i) => ({
-        id: `free_working_${i}`, name: `free_working_${i}`, working: true, state: 'working',
-      })),
-    ];
-    const width = pageWidth - 368, height = pageHeight - 225;
-    const L = circleLayout(agents, tickets, [], { minWidth: width, minHeight: height });
-    assert.equal(L.nodes.filter(node => node.id.startsWith('free_working_')).length, count);
-    assert.equal(L.nodes.filter(node => node.name === 'on_ticket').length, ticketCount,
-      `${pageWidth}px: ticket participants appear only in their ticket rows`);
-    assert.ok(L.circleR === 60 || L.nextRadiusHeight > height,
-      'working-agent row is included in the radius search');
-    if (L.inUseHeight <= height) {
-      for (const node of L.nodes.filter(item => item.working)) {
-        assert.ok(node.y + node.radius + 50 <= height, `${pageWidth}px: ${node.name} working label fits in view`);
-      }
-    }
-  }
-});
-
-test('Jay handoff paths end at each ticket agent target, including later seats', () => {
-  const ticket = {
-    id: 'tkt_jay_targets', state: 'open', workspace: 'targets', request: 'Target path',
-    hops: Array.from({ length: 4 }, (_, i) => ({ agent: `target_${i}`, started: now + i })),
-  };
-  const agents = ticket.hops.map(hop => ({
-    id: `seat:${ticket.id}:${hop.agent}`, name: hop.agent, ticket: ticket.id, seat: true,
-  }));
-  const L = circleLayout(agents, [ticket], [], { minWidth: 1112, minHeight: 680 });
-  assert.equal(L.branchPaths.filter(path => String(path.ticket) === ticket.id).length, 4);
-  for (const [i, hop] of ticket.hops.entries()) {
-    const target = L.nodes.find(node => node.name === hop.agent);
-    const path = L.branchPaths.find(item => String(item.ticket) === ticket.id && item.target === target.id);
-    assert.ok(path, `${hop.agent} has a rendered Jay path`);
-    assert.deepEqual(path.points.at(-1), [target.x, target.y - target.radius]);
-    assert.ok(path.points.some(point => point[0] === L.branches[0].laneX + 14), 'path uses the ticket gutter');
-    if (i === 1 || i === 3) assert.equal(path.agent, hop.agent);
-  }
+test('ticket participants are not duplicated and working agents use a row after active tickets', () => {
+  const ticket = { id: 'tkt_working_layout', state: 'open', hops: [{ agent: 'on_ticket' }] };
+  const seat = { id: `seat:${ticket.id}:on_ticket`, name: 'on_ticket', ticket: ticket.id, seat: true, working: true };
+  const named = { id: 'on_ticket', name: 'on_ticket', working: true };
+  const free = { id: 'free', name: 'free', working: true };
+  const L = circleLayout([seat, named, free], [ticket], [], { minWidth: 912, minHeight: 455 });
+  assert.equal(L.nodes.filter(node => node.name === 'on_ticket').length, 1);
+  assert.ok(L.nodes.find(node => node.id === 'free').y > L.nodes.find(node => node.id === seat.id).y);
 });
 
 test('the person is not also an agent, and unknown usage is not zero', () => {

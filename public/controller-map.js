@@ -763,160 +763,141 @@ export function layout(list, { person = true, minWidth = SIZE.width, minHeight =
 /** Stable, branch-first circle positions for Topology. */
 export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.width, minHeight = 0, viewportWidth = minWidth } = {}) {
   const width = Math.max(1, Math.round(minWidth || 1));
-  const availableHeight = Math.max(1, Math.round(minHeight || 1));
-  const byId = new Map(list.map(s => [s.id, s]));
-  const ticketRows = (tickets || []).map(t => {
-    const hops = t.hops || [], firstAt = ms(hops[0]?.started || 0);
-    const ids = [HUMAN], route = new Map([[HUMAN, HUMAN]]), rowNodes = new Map(), participants = new Set();
-    const addAgent = agent => {
-      const seat = list.find(s => s.seat && s.ticket === String(t.id) && s.name === agent);
+  const viewportHeight = Math.max(1, Math.round(minHeight || 1));
+  const phone = width < 620;
+  const circleR = Math.min(52, Math.max(34, Math.round(42 + (width - 901) * 10 / 651)));
+  const diameter = circleR * 2, ringDiameter = diameter + 26, byId = new Map(list.map(s => [s.id, s]));
+  const ticketRows = (tickets || []).map(ticket => {
+    const hops = ticket.hops || [], route = new Map([[HUMAN, HUMAN]]), rowNodes = new Map(), ids = [HUMAN], participants = new Set();
+    const addAgent = (agent, stage = '') => {
+      if (!agent || agent === HUMAN) return;
+      const seat = list.find(s => s.seat && s.ticket === String(ticket.id) && s.name === agent);
       const named = list.find(s => !s.seat && s.id === agent);
-      if (seat) {
-        route.set(agent, seat.id); route.set(seat.id, seat.id);
-        rowNodes.set(seat.id, { ...seat, ticketBlocked: t.state === 'blocked' && hops.at(-1)?.agent === agent });
-        if (!ids.includes(seat.id)) ids.push(seat.id);
-      } else if (named) {
-        const id = `ticket-agent:${encodeURIComponent(t.id)}:${encodeURIComponent(named.id)}`;
-        route.set(agent, id); route.set(named.id, id); participants.add(named.id);
-        rowNodes.set(id, { ...named, id, agentId: named.id, ticketBranchAgent: true, ticketBlocked: t.state === 'blocked' && hops.at(-1)?.agent === agent, workspace: t.workspace || 'Unknown project', ticket: String(t.id), stage: t.stage || 'unknown stage', request: firstLine(t.request) });
-        if (!ids.includes(id)) ids.push(id);
-      }
+      const station = seat || named;
+      if (!station) return;
+      const id = seat ? seat.id : `ticket-agent:${encodeURIComponent(ticket.id)}:${encodeURIComponent(station.id)}`;
+      route.set(agent, id); route.set(station.id, id);
+      rowNodes.set(id, {
+        ...station, id, agentId: seat ? station.agentId : station.id,
+        ticketBranchAgent: !seat, ticketBlocked: ticket.state === 'blocked' && hops.at(-1)?.agent === agent,
+        ticket: String(ticket.id), workspace: ticket.workspace || 'Unknown project',
+        stage: stage || station.stage || ticket.stage || '', request: firstLine(ticket.request),
+      });
+      if (!seat) participants.add(station.id);
+      if (!ids.includes(id)) ids.push(id);
     };
-    if (t.from && t.from !== HUMAN) addAgent(t.from);
-    for (const hop of hops) addAgent(hop.agent);
-    const branchIds = ids.filter(id => id === HUMAN || rowNodes.has(id));
-    return { ticket: t, ids: branchIds, rowNodes, route, participants, firstAt, seatCount: branchIds.length - 1, inUse: ['open', 'blocked'].includes(t.state) };
+    if (ticket.from && ticket.from !== HUMAN) addAgent(ticket.from);
+    for (const hop of hops) addAgent(hop.agent, hop.stage || '');
+    return {
+      ticket, ids, rowNodes, route, participants,
+      firstAt: ms(hops[0]?.started || 0), seatCount: ids.length - 1,
+      inUse: ['open', 'blocked'].includes(ticket.state),
+    };
   }).filter(row => row.ids.length > 1 && (row.inUse || list.some(s => s.seat && s.ticket === String(row.ticket.id))))
     .sort((a, b) => Number(b.inUse) - Number(a.inUse) || a.firstAt - b.firstAt || String(a.ticket.id).localeCompare(String(b.ticket.id)));
 
-  const activeTicketRows = ticketRows.filter(row => row.inUse);
-  const activeTicketAgents = new Set(activeTicketRows.flatMap(row => [
+  const activeRows = ticketRows.filter(row => row.inUse), finishedRows = ticketRows.filter(row => !row.inUse);
+  const activeTicketAgents = new Set(activeRows.flatMap(row => [
     row.ticket.from, ...(row.ticket.hops || []).map(hop => hop.agent),
-    ...row.ids.slice(1),
-    ...[...row.rowNodes.values()].flatMap(node => [node.id, node.agentId, node.name]),
+    ...row.ids.slice(1), ...[...row.rowNodes.values()].flatMap(node => [node.id, node.agentId, node.name]),
   ]));
-  const activeNamed = list.filter(s => s.working && !s.seat
-    && !activeTicketAgents.has(s.id) && !activeTicketAgents.has(s.name));
-  const laneMetrics = (radius, rows) => {
-    const cell = radius * 2 + 36;
-    const maxSeats = Math.max(1, ...rows.map(row => Math.min(4, Math.max(1, row.seatCount))));
-    const seatsPerRow = Math.max(1, Math.min(maxSeats, Math.floor((width - 28) / cell)));
-    const laneWidth = 28 + seatsPerRow * cell;
-    const lanesPerRow = Math.max(1, Math.floor(width / laneWidth));
-    const ticketRowHeight = row => Math.max(1, Math.ceil(row.seatCount / seatsPerRow)) * (radius * 2 + 74) + 38;
-    const ticketHeight = rows => {
-      let h = 0;
-      for (let i = 0; i < rows.length; i += lanesPerRow) h += Math.max(...rows.slice(i, i + lanesPerRow).map(ticketRowHeight)) + 12;
-      return h;
-    };
-    const activePerRow = Math.max(1, Math.floor(width / cell));
-    const workingHeight = activeNamed.length
-      ? 32 + 38 + Math.ceil(activeNamed.length / activePerRow) * (radius * 2 + 74) + 12
-      : 0;
-    const activeHeight = radius * 2 + 94 + ticketHeight(rows) + workingHeight;
-    return { cell, seatsPerRow, laneWidth, lanesPerRow, ticketRowHeight, ticketHeight, activeHeight };
-  };
-  let circleR = 34, metrics = laneMetrics(circleR, activeTicketRows);
-  for (let radius = 60; radius >= 34; radius -= 1) {
-    const attempt = laneMetrics(radius, activeTicketRows);
-    if (attempt.activeHeight <= availableHeight) { circleR = radius; metrics = attempt; break; }
-  }
-  const nextRadiusHeight = circleR < 60 ? laneMetrics(circleR + 1, activeTicketRows).activeHeight : null;
-  const { cell } = metrics;
-  const centerX = width / 2, jayY = circleR + 8, busY = jayY + circleR + 58;
-  const nodes = [{ id: HUMAN, name: HUMAN_NAME, state: 'you', x: centerX, y: jayY, radius: Math.max(circleR, 39), human: true }];
-  const placed = new Set([HUMAN]), ticketParticipants = new Set(), routes = new Map(), branches = [];
-  const branchPaths = [];
-  let cursorY = busY + 28;
-  const placeTicketRows = rows => {
-    const { seatsPerRow, laneWidth, lanesPerRow, ticketRowHeight } = laneMetrics(circleR, rows);
-    for (let start = 0; start < rows.length; start += lanesPerRow) {
-      const group = rows.slice(start, start + lanesPerRow);
-      const rowHeight = Math.max(...group.map(ticketRowHeight));
-      group.forEach((row, laneIndex) => {
-        const laneX = laneIndex * laneWidth, slots = [], firstIds = row.ids.slice(1);
-        const firstCenterY = cursorY + 48 + 14 + circleR;
-        firstIds.forEach((id, j) => {
-          const station = row.rowNodes.get(id) || byId.get(id);
-          if (!station) return;
-          placed.add(id);
-          const foldRow = Math.floor(j / seatsPerRow), slot = j % seatsPerRow;
-          const x = laneX + 28 + cell * (slot + 0.5), y = firstCenterY + foldRow * (circleR * 2 + 74);
-          nodes.push({ ...station, x, y, radius: circleR, branch: String(row.ticket.id) });
-          slots.push({ id, x, y, foldRow, slot });
-        });
-        row.participants.forEach(id => ticketParticipants.add(id));
-        routes.set(String(row.ticket.id), row.route);
-        const labelCenterX = laneX + laneWidth / 2;
-        const branch = { ticket: row.ticket, ids: row.ids, top: cursorY, y: cursorY, laneX, laneWidth, labelCenterX, firstAt: row.firstAt, foldRows: Math.ceil(row.seatCount / seatsPerRow), slots, side: labelCenterX < centerX ? -1 : 1, inUse: row.inUse };
-        branches.push(branch);
-        const side = branch.side, startX = centerX + side * 82, gutterX = laneX + 14;
-        const jayEdgeX = centerX + side * Math.max(circleR, 39);
-        for (const id of firstIds) {
-          const target = nodes.find(node => node.id === id);
-          if (!target) continue;
-          const approachY = target.y - circleR - 13;
-          branchPaths.push({
-            ticket: row.ticket.id, target: id, agent: target.agentId || target.name,
-            points: [[jayEdgeX, jayY], [startX, jayY], [startX, busY], [gutterX, busY],
-              [gutterX, approachY], [target.x, approachY], [target.x, target.y - circleR]],
-          });
-        }
+  const activeNamed = list.filter(s => s.working && !s.seat && !activeTicketAgents.has(s.id) && !activeTicketAgents.has(s.name));
+  const ticketAgentMax = Math.max(0, ...ticketRows.map(row => row.seatCount));
+  const columns = phone ? 1 : Math.max(5, Math.min(ticketAgentMax + 1, Math.floor(width / ringDiameter)));
+  const step = width / columns, seatsPerRow = phone ? 1 : Math.max(1, columns - 1);
+  const branchPaths = [], branches = [], routes = new Map(), nodes = [], labels = [];
+  const placed = new Set([HUMAN]), ticketParticipants = new Set();
+  const titleRows = [];
+  const rowGap = phone ? 18 : 10, foldStep = phone ? diameter + 68 : diameter + 74;
+  let cursorY = phone ? 18 : 12;
+  const placeTickets = rows => {
+    for (const row of rows) {
+      const folds = Math.max(1, Math.ceil(row.seatCount / seatsPerRow));
+      const rowTop = cursorY, firstCenterY = rowTop + 48 + 14 + circleR;
+      const slots = [], firstIds = row.ids.slice(1);
+      firstIds.forEach((id, j) => {
+        const station = row.rowNodes.get(id) || byId.get(id);
+        if (!station) return;
+        const fold = Math.floor(j / seatsPerRow), slot = j % seatsPerRow;
+        const x = phone ? width / 2 : step * (slot + 1.5);
+        const y = firstCenterY + fold * foldStep;
+        nodes.push({ ...station, x, y, radius: circleR, branch: String(row.ticket.id), ticketOrder: j, fold });
+        placed.add(id); slots.push({ id, x, y, fold, slot });
       });
-      cursorY += rowHeight + 12;
+      row.participants.forEach(id => ticketParticipants.add(id));
+      routes.set(String(row.ticket.id), row.route);
+      const branch = {
+        ticket: row.ticket, ids: row.ids, top: rowTop, y: firstCenterY,
+        laneX: phone ? 0 : step, laneWidth: phone ? width : width - step,
+        labelCenterX: phone ? width / 2 : step * 1.5,
+        firstAt: row.firstAt, foldRows: folds, slots, inUse: row.inUse,
+      };
+      branches.push(branch); titleRows.push(branch);
+      for (const id of firstIds) {
+        const target = nodes.find(node => node.id === id);
+        if (!target) continue;
+        const jayX = phone ? width / 2 : step / 2, jayY = phone ? cursorY + circleR + 6 : firstCenterY;
+        const targetLeft = target.x - circleR;
+        branchPaths.push({
+          ticket: row.ticket.id, target: id, agent: target.agentId || target.name,
+          points: phone
+            ? [[jayX, jayY], [target.x, target.y - circleR]]
+            : [[jayX + circleR, jayY], [(jayX + step * 1.5) / 2, jayY], [(jayX + step * 1.5) / 2, target.y], [targetLeft, target.y]],
+        });
+      }
+      const foldHeight = (folds - 1) * foldStep;
+      cursorY += 48 + 14 + diameter + 74 + foldHeight + rowGap;
     }
   };
-  placeTicketRows(activeTicketRows);
-  const activeStartY = cursorY + 32;
-  const activePerRow = Math.max(1, Math.floor(width / cell));
+  placeTickets(activeRows);
+  const activeEndY = cursorY;
+  const workingStart = activeRows.length ? cursorY + 18 : cursorY;
   activeNamed.forEach((station, i) => {
-    const x = cell * (i % activePerRow + 0.5), y = activeStartY + 38 + circleR + Math.floor(i / activePerRow) * (circleR * 2 + 74);
-    placed.add(station.id); nodes.push({ ...station, x, y, radius: circleR, conversation: false });
+    const row = Math.floor(i / columns), col = i % columns;
+    const x = phone ? width / 2 : step * (col + 0.5);
+    const y = workingStart + 38 + circleR + row * foldStep;
+    nodes.push({ ...station, x, y, radius: circleR, conversation: false });
+    placed.add(station.id);
   });
-  cursorY = activeStartY + (activeNamed.length ? 38 + Math.ceil(activeNamed.length / activePerRow) * (circleR * 2 + 74) : 0) + 12;
-  placeTicketRows(ticketRows.filter(row => !row.inUse));
+  if (activeNamed.length) cursorY = workingStart + 38 + diameter + 58 + (Math.ceil(activeNamed.length / columns) - 1) * foldStep + rowGap;
+  placeTickets(finishedRows);
   const idle = list.filter(s => !placed.has(s.id) && !ticketParticipants.has(s.id)
     && !activeTicketAgents.has(s.id) && !activeTicketAgents.has(s.name));
-  const idleCols = Math.max(1, Math.floor(width / cell));
-  const idleY = cursorY + 44;
-  idle.forEach((station, i) => nodes.push({ ...station, x: cell * (i % idleCols + 0.5), y: idleY + 38 + circleR + Math.floor(i / idleCols) * (circleR * 2 + 74), radius: circleR, idle: true }));
-  const labels = [];
+  const idleStart = cursorY + 16;
+  idle.forEach((station, i) => {
+    const row = Math.floor(i / columns), col = i % columns;
+    const x = phone ? width / 2 : step * (col + 0.5);
+    const y = idleStart + 38 + circleR + row * foldStep;
+    nodes.push({ ...station, x, y, radius: circleR, idle: true });
+  });
+  const jayY = phone ? circleR + 22 : activeRows.length
+    ? activeRows.reduce((sum, row) => sum + branches.find(branch => branch.ticket.id === row.ticket.id).y, 0) / activeRows.length
+    : circleR + 28;
+  const centerX = phone ? width / 2 : step / 2;
+  nodes.unshift({ id: HUMAN, name: HUMAN_NAME, state: 'you', x: centerX, y: jayY, radius: circleR, human: true });
+  const idleY = idleStart, activeY = workingStart;
   for (const branch of branches) {
-    labels.push({ kind: 'ticket-title', x: branch.laneX + 28, y: branch.top, width: branch.laneWidth - 28, height: 16, ticket: branch.ticket.id });
-    labels.push({ kind: 'ticket-number', x: branch.laneX + 28, y: branch.top + 16, width: branch.laneWidth - 28, height: 16, ticket: branch.ticket.id });
-    labels.push({ kind: 'ticket-project-stage', x: branch.laneX + 28, y: branch.top + 32, width: branch.laneWidth - 28, height: 16, ticket: branch.ticket.id });
+    labels.push({ kind: 'ticket-title', x: branch.laneX, y: branch.top, width: width - branch.laneX, height: 16, ticket: branch.ticket.id });
+    labels.push({ kind: 'ticket-number', x: branch.laneX, y: branch.top + 16, width: width - branch.laneX, height: 16, ticket: branch.ticket.id });
+    labels.push({ kind: 'ticket-project-stage', x: branch.laneX, y: branch.top + 32, width: width - branch.laneX, height: 16, ticket: branch.ticket.id });
   }
-  if (activeNamed.length) labels.push({ kind: 'group-title', x: 8, y: activeStartY, width: Math.max(120, width - 16), height: 24, group: 'working' });
-  labels.push({ kind: 'group-title', x: 8, y: idleY, width: Math.max(120, width - 16), height: 24, group: 'idle' });
+  if (activeNamed.length) labels.push({ kind: 'group-title', x: 8, y: activeY, width: Math.max(1, width - 16), height: 24, group: 'working' });
+  if (idle.length) labels.push({ kind: 'group-title', x: 8, y: idleY, width: Math.max(1, width - 16), height: 24, group: 'idle' });
   for (const node of nodes) {
-    const r = node.radius || circleR;
-    const widthLimit = node.human ? 140 : cell;
-    const labelWidth = Math.max(1, Math.min(widthLimit, node.x * 2, (width - node.x) * 2));
-    labels.push({ kind: 'name-status', x: node.x - labelWidth / 2, y: node.y + r + 12, width: labelWidth, height: 38, id: node.id });
+    const labelWidth = Math.max(1, Math.min(phone ? width - 24 : step, node.x * 2, (width - node.x) * 2));
+    labels.push({ kind: 'name-status', x: node.x - labelWidth / 2, y: node.y + circleR + 12, width: labelWidth, height: 38, id: node.id });
   }
-  const height = Math.max(availableHeight, idleY + Math.max(1, Math.ceil(idle.length / idleCols)) * (circleR * 2 + 74) + 14, cursorY + 24);
+  const rowCount = Math.ceil(idle.length / columns);
+  const height = Math.max(viewportHeight, cursorY + 24, idle.length ? idleStart + 38 + diameter + 58 + (rowCount - 1) * foldStep : 0);
   const alias = new Map();
   for (const route of routes.values()) for (const [agent, id] of route) if (agent !== HUMAN && !alias.has(agent)) alias.set(agent, id);
-  const messageLinks = (links || []).filter(l => l.kind === 'message' && (byId.has(l.from) || alias.has(l.from)) && (byId.has(l.to) || alias.has(l.to)));
-  const connectedIds = new Set(messageLinks.flatMap(l => [l.from, l.to]));
-  const linkPaths = (links || []).flatMap(link => {
-    const route = link.ticket ? routes.get(String(link.ticket)) : null;
-    const from = route?.get(link.from) || alias.get(link.from) || link.from;
-    const to = route?.get(link.to) || alias.get(link.to) || link.to;
-    const a = nodes.find(node => node.id === from), b = nodes.find(node => node.id === to);
-    if (!a || !b || from === HUMAN || to === HUMAN) return [];
-    const d = circleCurve(a, b, false, nodes, width, height, labels);
-    const match = d.match(/^M([\d.-]+) ([\d.-]+)Q([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+)$/);
-    if (!match) return [];
-    const [ax, ay, cx, cy, bx, by] = match.slice(1).map(Number);
-    const points = [];
-    for (let t = 0.08; t < 1; t += 0.08) {
-      const u = 1 - t;
-      points.push([u * u * ax + 2 * u * t * cx + t * t * bx, u * u * ay + 2 * u * t * cy + t * t * by]);
-    }
-    return [{ ticket: link.ticket || null, kind: link.kind, points }];
-  });
-  return { nodes, branches, routes, alias, labels, branchPaths, linkPaths, width, height, centerX, centerY: jayY, idleCount: idle.length, idleY, activeY: activeStartY, activeCount: activeNamed.length, circleR, inUseHeight: metrics.activeHeight, nextRadiusHeight, seatOffset: 0, seatStep: cell, rowStep: circleR * 2 + 74, seatsPerRow: metrics.seatsPerRow, lanesPerRow: metrics.lanesPerRow, busY };
+  const linkPaths = [];
+  return {
+    nodes, branches, routes, alias, labels, branchPaths, linkPaths, width, height, centerX, centerY: jayY,
+    idleCount: idle.length, idleY, activeY, activeCount: activeNamed.length, circleR, diameter,
+    inUseHeight: activeEndY, nextRadiusHeight: null, seatOffset: 0, seatStep: step, rowStep: foldStep,
+    seatsPerRow, lanesPerRow: 1, columns, phone,
+  };
 }
 
 /** Curve between circle rims; sent-back work gets a distinct bow. */
