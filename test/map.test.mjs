@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { COMM_COLORS, HUMAN, HUMAN_NAME, SIZE, STAGE_COLORS, active, circleCurve, circleLayout, curve, jobOf, layout, lines, mainRole, moves, needs, parseInboxItem, stations, ticketSeats } from '../public/controller-map.js';
+import { COMM_COLORS, HUMAN, HUMAN_NAME, SIZE, STAGE_COLORS, active, circleCurve, circleLayout, constellationLayout, curve, jobOf, layout, lines, mainRole, moves, needs, parseInboxItem, pipelineModel, stations, ticketSeats } from '../public/controller-map.js';
 import { sample } from '../public/controller-sample.js';
 
 const now = Date.parse('2026-12-27T12:00:00Z');
@@ -542,4 +542,75 @@ test('HUMAN_NAME is Jay while HUMAN stays human-supervisor, and jobOf handles kn
     ['benched-pt', 'pt', 'product tester', true],
   ]);
   assert.equal(mainRole({ agent: 'pt-luna', roles: [] }), null);
+});
+test('constellationLayout places nodes cleanly across stages, preserves direct messages, and pools dense idle fleets', () => {
+  const list = stations(data, now);
+  const bySeat = new Map(list.filter(s => s.seat).map(s => [`${s.ticket}:${s.name}`, s.id]));
+  const allLinks = lines(moves(data).map(m => (m.kind === 'ticket' ? {
+    ...m,
+    from: bySeat.get(`${m.ticket}:${m.from}`) || (m.from === HUMAN || list.some(s => s.id === m.from) ? m.from : HUMAN),
+    to: bySeat.get(`${m.ticket}:${m.to}`) || m.to,
+  } : m)), now);
+  const L = constellationLayout(list, data.tickets, allLinks, { minWidth: 912, minHeight: 460 });
+  assert.ok(L.nodes.some(n => n.id === HUMAN && n.human));
+  // Every named agent appears once (no cloning across ticket rows).
+  assert.equal(L.nodes.filter(n => n.id === 'opencode-pm').length, 1);
+  // Inter-agent messages and ticket flows are both routed.
+  assert.ok(L.edges.some(e => e.kind === 'message' && e.from === 'opencode' && e.to === 'anvil'));
+  assert.ok(L.edges.some(e => e.kind === 'message' && e.from === 'po-agent' && e.to === HUMAN));
+  assert.ok(L.edges.some(e => e.kind === 'ticket' && e.sentBack));
+  // No two placed node cards overlap.
+  for (let i = 0; i < L.nodes.length; i += 1) for (let j = i + 1; j < L.nodes.length; j += 1) {
+    const a = L.nodes[i], b = L.nodes[j];
+    const overlap = a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    assert.equal(overlap, false, `${a.id} overlaps ${b.id}`);
+  }
+
+  // Known filtered-out agents are not resurrected as external Origin nodes.
+  const knownAgents = new Set(list.map(s => s.id));
+  const emptyFiltered = constellationLayout([], [], allLinks, { minWidth: 912, minHeight: 460, knownAgents });
+  assert.deepEqual(emptyFiltered.nodes.map(n => n.id), [HUMAN]);
+  assert.equal(emptyFiltered.edges.length, 0);
+
+  // Dense >16 station fleets pool unconnected idle agents neatly below the flow.
+  const idleFleet = Array.from({ length: 30 }, (_, i) => ({
+    id: `idle-${i}`, name: `idle-${i}`, column: 'support', state: 'idle', working: false,
+  }));
+  const dense = constellationLayout([...list, ...idleFleet], data.tickets, allLinks, { minWidth: 912, minHeight: 460 });
+  assert.ok(dense.poolTop !== null && dense.poolCount >= 25);
+  assert.ok(dense.nodes.filter(n => n.pooled).every(n => n.y >= dense.poolTop));
+
+  // Phone layout stacks vertically within viewport width.
+  const phone = constellationLayout(list, data.tickets, allLinks, { minWidth: 390, minHeight: 600 });
+  assert.equal(phone.phone, true);
+  assert.equal(phone.width, 390);
+});
+
+test('pipelineModel tracks ticket steps, send-back hops, unattached working agents, and direct messages', () => {
+  const list = stations(data, now);
+  const allLinks = lines(moves(data), now);
+  const P = pipelineModel(list, data.tickets, allLinks, allLinks, now);
+  assert.ok(P.tracks.length >= 5);
+  // Blocked tickets appear first.
+  assert.equal(P.tracks[0].state, 'blocked');
+  const flow = P.tracks.find(t => t.id === 'tkt_sample_flow');
+  assert.ok(flow);
+  assert.equal(flow.steps.some(s => s.sentBack && s.rawId === 'fe'), true);
+  assert.ok(P.directMessages.some(m => m.from === 'opencode' && m.to === 'anvil'));
+});
+
+test('constellation width stays within every required viewport while surplus stations extend downward', () => {
+  const base = stations(data, now);
+  const links = lines(moves(data), now);
+  for (const width of [390, 1100, 1280, 1920, 2560]) {
+    const L = constellationLayout(base, data.tickets, links, { minWidth: width, minHeight: 455 });
+    assert.equal(L.width, width, `${width}px topology has no horizontal overflow`);
+    assert.ok(L.nodes.every(node => node.x >= 0 && node.x + node.w <= width), `${width}px cards fit their viewport`);
+    assert.equal(L.phone, width === 390);
+  }
+  const crowded = [...base, ...Array.from({ length: 36 }, (_, i) => ({
+    id: `idle-extra-${i}`, name: `idle-extra-${i}`, column: 'support', state: 'idle', working: false,
+  }))];
+  const tall = constellationLayout(crowded, data.tickets, links, { minWidth: 1280, minHeight: 455 });
+  assert.ok(tall.height > 455, 'surplus rows extend the scrollable canvas instead of shrinking text');
 });

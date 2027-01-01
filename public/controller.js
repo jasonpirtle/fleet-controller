@@ -2,9 +2,9 @@ import { SOURCES, connectionText, h, load } from './controller-api.js';
 import * as A from './controller-actions.js';
 import { createAssistant, renderInspectorMessages } from './controller-assistant.js';
 import { ask } from './controller-dialog.js';
-import { COLUMNS, COMM_COLORS, HEALTH, HUMAN, HUMAN_NAME, SIZE, STAGE_COLORS, active, ago, circleLayout, compact, fixHint, incidents, lines, moves, needs, parseInboxItem, stations, until } from './controller-map.js';
-
+import { COLUMNS, COMM_COLORS, HEALTH, HUMAN, HUMAN_NAME, STAGE_COLORS, active, ago, circleLayout, compact, constellationLayout, fixHint, incidents, lines, moves, needs, parseInboxItem, pipelineModel, stations, until } from './controller-map.js';
 const $ = id => document.getElementById(id);
+const clock = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 let SAMPLE = new URLSearchParams(location.search).has('sample');
 const DAY_MS = 24 * 3600_000;
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -60,6 +60,13 @@ const handoffMessages = new Map(), resolvingHandoffs = new Set(), resolvedHandof
 let controllerMeta = { readOnly: false };
 let sampleConvos = () => [];
 let page = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'board';
+const savedTopoLayout = localStorage.getItem('fleet-controller-topo-layout');
+let topoLayout = ['map', 'pipelines', 'constellation'].includes(savedTopoLayout) ? savedTopoLayout : 'map';
+let topoZoom = 'fit';
+let topoFocusTicket = null;
+let topoPanStart = null, topoPanMoved = false;
+let topoMeta = { nodes: new Map(), edges: new Map(), adj: new Map(), ticketEdges: new Map() };
+let topoHoverTimer = null, topoHideTimer = null, topoHoverSuppress = false, topoActiveHover = null;
 const filter = {
   show: SHOW_FILTERS.includes(savedShow) ? savedShow : 'active',
   project: savedProject || '',
@@ -359,132 +366,577 @@ function drawBoard(now) {
   }).join(''));
 }
 
-function drawTopology() {
-  const canvas = $('topo'), scrollTop = canvas.scrollTop, scrollLeft = canvas.scrollLeft;
-  const topologyAll = filter.show === 'working' || filter.show === 'ateam'
-    ? view.shown
-    : [...view.shown, ...view.all.filter(s => s.seat && !s.working && (filter.show !== 'project' || s.workspace === filter.project))];
-  put($('topo-agent-filters'), agentFilterControls('topology', view.all, view.links, Date.now(), view.d));
-  put($('topo-chips'), chips('topo', [['all', 'All flows'], ['ticket', `<span class="dot" data-color="${COMM_COLORS.ticket}"></span>Tickets`], ['msg', `<span class="dot" data-color="${COMM_COLORS.message}"></span>Messages`]]) + (SAMPLE ? '<button type="button" class="chip primary" id="simulate">Simulate a hand-off</button>' : ''));
-  const rawLinks = view.links.filter(l => filter.topo === 'all' || kindOf(l) === filter.topo);
+const STAGE_BRIGHT = { origin: '#e2e8f0', plan: '#a78bfa', build: '#38bdf8', test: '#4ade80', accept: '#f472b6', support: '#94a3b8' };
+const clip = (s, max) => {
+  const str = String(s ?? '');
+  return str.length > max ? `${str.slice(0, Math.max(1, max - 1))}…` : str;
+};
+
+function drawTopoLegend() {
+  const el = $('topo-legend');
+  if (!el || drawn.get(el)) return;
+  const stages = Object.entries(STAGE_COLORS).map(([k, color]) => `<span class="tl-item"><i class="tl-dot" data-color="${color}"></i>${k[0].toUpperCase()}${k.slice(1)}</span>`).join('');
+  put(el, `<div class="tl-grid">
+    <div class="tl-sec"><strong>Stages</strong><div class="tl-row">${stages}</div></div>
+    <div class="tl-sec"><strong>Flow lines</strong><div class="tl-row">
+      <span class="tl-line"><i data-line-color="${COMM_COLORS.ticket}"></i>Ticket</span>
+      <span class="tl-line"><i class="return" data-line-color="${COMM_COLORS.ticket}"></i>Sent back</span>
+      <span class="tl-line"><i class="message" data-line-color="${COMM_COLORS.message}"></i>Message</span>
+      <span class="tl-line"><i class="message" data-line-color="#f59e0b"></i>Escalated</span>
+    </div></div>
+    <div class="tl-sec"><strong>Signs</strong><div class="tl-row"><span>Cyan ring = working</span><span>! / Octagon = trouble</span><span>Bottom bar = context %</span></div></div>
+    <div class="tl-sec"><strong>Controls</strong><div class="tl-row"><span>Click = inspect · Dbl-click / Enter = Assistant · Right-click = wheel · Drag = pan · Esc = close preview</span></div></div>
+  </div>`);
+}
+
+function edgeTone(l) {
+  if (l.state === 'dead') return { color: '#ef4444', marker: 'ar-crit', cls: 'crit' };
+  if (l.state === 'escalated') return { color: '#f59e0b', marker: 'ar-warn', cls: 'warn' };
+  const kind = kindOf(l);
+  const back = l.kind === 'ticket' && l.sentBack;
+  return { color: commColor(l), marker: back ? 'ar-return' : `ar-${kind}`, cls: '' };
+}
+
+function edgeInfo(l, places) {
+  const sender = l.kind === 'ticket' && l.from === HUMAN ? l.sender : null;
+  const ticket = l.ticket ? (view.d.tickets || []).find(t => String(t.id) === String(l.ticket)) : null;
+  const endpointName = id => {
+    const node = places.get(id);
+    if (!node) return labelOf(id);
+    if (node.human) return HUMAN_NAME;
+    if (node.origin) return node.fullName || node.name;
+    return node.seat ? `${node.name}${node.job ? ` (${node.job})` : ''}` : labelOf(node.agentId || node.id);
+  };
+  const fromName = sender ? `${HUMAN_NAME} (${sender})` : endpointName(l.from);
+  const toName = endpointName(l.to);
+  const back = l.kind === 'ticket' && l.sentBack;
+  const kindWord = back ? 'Sent back' : l.kind === 'ticket' ? 'Ticket' : 'Message';
+  const title = `${fromName} to ${toName}${ticket ? `, ${ticket.workspace || 'Unknown project'}, ${ticket.stage || l.stage || 'unknown stage'}, ${l.ticket}, ${ticket.state}` : ''}: ${l.text}`;
+  const description = `${kindWord}: ${title}${l.count > 1 ? ` (${l.count} hand-offs)` : ''}`;
+  return { fromName, toName, ticket, back, kindWord, description };
+}
+
+function nodeDetailState(n) {
+  const human = n.id === HUMAN;
+  const origin = Boolean(n.origin);
+  const onTicket = Boolean(n.seat || n.ticketBranchAgent);
+  const c = human || origin ? null : condition(n);
+  const pct = human || origin ? null : used(n);
+  const state = human ? 'Requests and answers'
+    : origin ? 'External sender'
+    : n.seat ? (n.ticketBlocked || n.blocked ? 'Blocked' : n.working ? 'Working' : 'Done')
+    : spoken(n);
+  const stateLabel = n.ticketBranchAgent && n.ticketBlocked && !state.toLowerCase().includes('blocked') ? `${state} · Blocked` : state;
+  const detail = onTicket ? `${n.workspace}, ${n.ticket}, ${n.stage}, ${stateLabel}` : `${n.job || ''}${n.job ? ', ' : ''}${stateLabel}`;
+  const fullName = human ? HUMAN_NAME : (n.fullName || n.name);
+  const label = human
+    ? 'Jay, Requests and answers'
+    : [fullName, n.job, onTicket ? n.workspace : null, onTicket ? n.ticket : null, onTicket ? n.stage : null, stateLabel, pct === null ? null : `${pct}% context`].filter(Boolean).join(', ');
+  const tip = onTicket ? `${n.request}: ${detail}` : `${detail}${pct === null ? ', context unknown' : `, ${pct}% context`}`;
+  return { human, origin, onTicket, c, pct, stateLabel, fullName, label, tip };
+}
+
+function renderConstellation(canvas, topologyAll, topoTickets, rawLinks, now) {
+  const scrollTop = canvas.scrollTop, scrollLeft = canvas.scrollLeft;
   const box = canvas.getBoundingClientRect();
-  const L = circleLayout(topologyAll, view.d.tickets || [], rawLinks, { minWidth: canvas.clientWidth || box.width, minHeight: canvas.clientHeight || box.height });
-  const links = rawLinks.map(l => {
-    const route = l.ticket ? L.routes.get(String(l.ticket)) : null;
-    return { ...l, agentFrom: l.from, agentTo: l.to, from: route?.get(l.from) || L.alias.get(l.from) || l.from, to: route?.get(l.to) || L.alias.get(l.to) || l.to };
-  });
-  const places = new Map(L.nodes.map(n => [n.id, n]));
-  const touches = l => l.agentFrom === selected || l.agentTo === selected || l.from === selected || l.to === selected;
-  const near = new Set([selected, ...links.filter(touches).flatMap(l => [l.from, l.to, l.agentFrom, l.agentTo])]);
-  const ticketMoves = new Map();
-  for (const link of links.filter(l => l.kind === 'ticket')) {
-    const row = ticketMoves.get(link.ticket) || [];
-    row.push(link);
-    ticketMoves.set(link.ticket, row);
+  const minW = Math.max(360, canvas.clientWidth || box.width || 912);
+  const minH = Math.max(320, canvas.clientHeight || box.height || 460);
+  const knownAgents = new Set(view.all.map(s => s.id));
+  const L = constellationLayout(topologyAll, topoTickets, rawLinks, { minWidth: minW, minHeight: minH, knownAgents });
+  if (topoFocusTicket && !L.tickets.some(t => t.id === topoFocusTicket)) topoFocusTicket = null;
+
+  // Ticket focus strip above the map canvas.
+  const tStrip = $('topo-tickets');
+  if (tStrip) {
+    if (L.tickets.length) {
+      tStrip.hidden = false;
+      put(tStrip, `<span class="tt-kicker">Tickets</span><button type="button" class="tt-pill${topoFocusTicket === null ? ' active' : ''}" data-topo-ticket="" aria-pressed="${topoFocusTicket === null}">All <span class="filter-count">${L.tickets.length}</span></button>${L.tickets.map(t => {
+        const activeTicket = topoFocusTicket === t.id;
+        const tone = t.state === 'blocked' ? 'warn' : t.state === 'open' ? 'info' : 'ok';
+        const tip = `${t.workspace} · ${t.id} (${t.state}${t.stage ? `, ${t.stage}` : ''}): ${t.error || t.request}`;
+        return `<button type="button" class="tt-pill ${tone}${activeTicket ? ' active' : ''}" data-topo-ticket="${h(t.id)}" aria-pressed="${activeTicket}" title="${h(tip)}"><span class="dot ${tone}"></span><span class="tt-ws">${h(clip(t.workspace, 16))}</span><span class="tt-id mono">${h(clip(t.id, 14))}</span></button>`;
+      }).join('')}`);
+    } else {
+      tStrip.hidden = true;
+      put(tStrip, '');
+    }
   }
-  const edges = links.map(l => {
+
+  const places = new Map(L.nodes.map(n => [n.id, n]));
+  const jayWaiting = queue(view.d, now).items.length;
+
+  // Ticket hop order badges when a single ticket is focused.
+  const focusEdgeOrder = new Map();
+  const focusNodeIds = new Set();
+  if (topoFocusTicket) {
+    focusNodeIds.add(HUMAN);
+    const matching = L.edges.filter(e => String(e.ticket) === String(topoFocusTicket)).sort((a, b) => a.at - b.at);
+    matching.forEach((e, idx) => {
+      focusEdgeOrder.set(e.key, `${e.sentBack ? '↩' : ''}${idx + 1}`);
+      focusNodeIds.add(e.from);
+      focusNodeIds.add(e.to);
+    });
+  }
+
+  const touchesSelected = l => l.agentFrom === selected || l.agentTo === selected || l.from === selected || l.to === selected;
+  const nearSelected = new Set([selected, ...L.edges.filter(touchesSelected).flatMap(l => [l.from, l.to, l.agentFrom, l.agentTo])]);
+
+  // Adjacency for smooth zero-redraw hover highlight.
+  const adj = new Map();
+  const addAdj = (nodeId, edgeKey, peerId) => {
+    const entry = adj.get(nodeId) || { edges: new Set(), nodes: new Set([nodeId]) };
+    entry.edges.add(edgeKey);
+    entry.nodes.add(peerId);
+    adj.set(nodeId, entry);
+  };
+
+  const edgeMeta = new Map();
+  const ticketLatest = new Map();
+  for (const e of L.edges.filter(x => x.kind === 'ticket')) {
+    const prev = ticketLatest.get(e.ticket) || 0;
+    if (e.at > prev) ticketLatest.set(e.ticket, e.at);
+  }
+
+  const renderedEdges = L.edges.map(l => {
     const a = places.get(l.from), b = places.get(l.to);
-    if (!a || !b) return '';
-    const back = l.kind === 'ticket' && l.sentBack, kind = kindOf(l);
-    const branch = l.kind === 'ticket' ? L.branches.find(row => String(row.ticket.id) === String(l.ticket)) : null;
-    const jayBranch = branch && (l.agentFrom === HUMAN || l.from === HUMAN);
-    const pathPoints = jayBranch
-      ? (() => {
-          const route = L.routes.get(String(l.ticket));
-          const target = route?.get(l.to) || l.to;
-          return L.branchPaths.find(item => String(item.ticket) === String(l.ticket)
-            && String(item.target) === String(target))?.points || [];
-        })()
-      : L.linkPaths.find(item => item.key === l.key)?.points || [];
-    const path = pathPoints.length ? `M${pathPoints.map(point => `${point[0]} ${point[1]}`).join('L')}` : '';
-    if (!path) return '';
-    const sender = l.kind === 'ticket' && l.from === HUMAN ? l.sender : null;
-    const ticket = l.ticket ? (view.d.tickets || []).find(t => String(t.id) === String(l.ticket)) : null;
-    const endpointName = id => {
-      const node = places.get(id);
-      return node?.ticketBranchAgent || node?.seat ? `${node.name}${node.job ? ` (${node.job})` : ''}` : labelOf(id);
+    if (!a || !b || !l.d) return null;
+    addAdj(l.from, l.key, l.to);
+    addAdj(l.to, l.key, l.from);
+    const info = edgeInfo(l, places);
+    const tone = edgeTone(l);
+    edgeMeta.set(l.key, { ...l, ...info, tone });
+
+    const inFocusTicket = !topoFocusTicket || String(l.ticket) === String(topoFocusTicket);
+    const hot = topoFocusTicket ? String(l.ticket) === String(topoFocusTicket) : touchesSelected(l);
+    const newest = l.kind === 'ticket' && info.ticket?.state === 'open' && info.ticket.hops?.at(-1)?.state === 'running' && l.at === ticketLatest.get(l.ticket);
+    const kind = kindOf(l);
+    const dim = topoFocusTicket ? !inFocusTicket : false;
+    const cls = `t-edge ${kind}${l.kind === 'message' ? ' dash' : ''}${info.back ? ' return dash' : ''}${newest ? ' newest' : ''}${tone.cls ? ` ${tone.cls}` : ''}${hot ? ' hot' : dim ? ' dim' : ' rest'}`;
+    const rawKey = `${l.agentFrom || l.from}>${l.agentTo || l.to}>${l.kind}${l.ticket ? `>${l.ticket}` : ''}`;
+
+    const badgeTxt = focusEdgeOrder.get(l.key) || (l.state === 'dead' ? '✕' : l.state === 'escalated' ? '!' : l.count > 1 ? String(l.count) : '');
+    const badgeCls = l.state === 'dead' ? 'crit' : l.state === 'escalated' ? 'warn' : info.back ? 'return' : kind;
+    const badgeW = Math.max(18, badgeTxt.length * 7 + 10);
+    const badge = badgeTxt
+      ? `<g class="t-edge-badge ${badgeCls}${dim ? ' dim' : ''}" aria-hidden="true"><rect x="${Math.round(l.labelX - badgeW / 2)}" y="${Math.round(l.labelY - 9)}" width="${badgeW}" height="18" rx="9"/><text class="t-edge-count" x="${l.labelX}" y="${l.labelY + 4}">${h(badgeTxt)}</text></g>`
+      : '';
+
+    return {
+      hot,
+      html: `<g class="t-handoff" role="button" tabindex="0" data-handoff="${h(l.key)}" data-edge-key="${h(l.key)}" data-edge-from="${h(l.from)}" data-edge-to="${h(l.to)}" aria-label="${h(info.description)}"><path class="t-edge-hit" d="${l.d}"/><path class="${cls}" data-key="${h(l.key)}" data-raw-key="${h(rawKey)}" data-stroke="${tone.color}" d="${l.d}" marker-end="url(#${tone.marker})" aria-hidden="true"/>${badge}</g>`,
     };
-    const title = `${sender ? `${HUMAN_NAME} (sender: ${sender})` : endpointName(l.from)} to ${endpointName(l.to)}${ticket ? `, ${ticket.workspace || 'Unknown project'}, ${ticket.stage || l.stage || 'unknown stage'}, ${l.ticket}, ${ticket.state}` : ''}: ${l.text}`;
-    const newest = l.kind === 'ticket' && ticket?.state === 'open' && ticket.hops?.at(-1)?.state === 'running' && l.at === Math.max(...(ticketMoves.get(l.ticket) || []).map(x => x.at));
-    const marker = back ? 'ar-return' : `ar-${kind}`;
-    const cls = `t-edge ${kind}${l.kind === 'message' ? ' dash' : ''}${back ? ' return dash' : ''}${newest ? ' newest' : ''}${touches(l) ? ' hot' : ' dim'}`;
-    const description = `${back ? 'Sent back' : l.kind === 'ticket' ? 'Ticket' : 'Message'}: ${title}${l.count > 1 ? ` (${l.count} hand-offs)` : ''}`;
-    return { hot: touches(l), html: `<g class="t-handoff" role="button" tabindex="0" data-handoff="${h(l.key)}" aria-label="${h(description)}"><path class="t-edge-hit" d="${path}"/><path class="${cls}" data-stroke="${commColor(l)}" d="${path}" marker-end="url(#${marker})" aria-hidden="true"/></g>${l.count > 1 ? `<text class="t-edge-count" x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 - 8}" aria-hidden="true">${l.count}</text>` : ''}` };
-   }).filter(Boolean).sort((a, b) => a.hot - b.hot);
-  const branchEdges = filter.topo === 'msg' ? [] : L.branches.flatMap(({ ticket, ids }) => {
-    const first = places.get(ids[1]), jay = places.get(HUMAN);
-    if (!first || !jay || links.some(l => l.kind === 'ticket' && String(l.ticket) === String(ticket.id))) return [];
-    const name = `${first.name || labelOf(first.id)}${first.job ? ` (${first.job})` : ''}`;
-    const text = `Jay to ${name}: ${ticket.workspace || 'Unknown project'}, ${ticket.stage || 'unknown stage'}, ${ticket.id}, ${ticket.state}`;
-     const points = L.branchPaths.find(item => String(item.ticket) === String(ticket.id)
-       && String(item.target) === String(ids[1]))?.points || [];
-    const path = points.length ? `M${points.map(point => `${point[0]} ${point[1]}`).join('L')}` : '';
-    const to = first.agentId || first.id;
-    const key = `${HUMAN}>${ids[1]}>ticket>${ticket.id}`;
-    view.detailLinks.push({ key, kind: 'ticket', ticket: ticket.id, count: 1, moves: [{ id: `${ticket.id}:first`, kind: 'ticket', from: HUMAN, to, at: Date.parse(ticket.hops?.[0]?.started || '') || 0, ticket: ticket.id, request: String(ticket.request || ''), text: String(ticket.request || '') }] });
-    return [`<g class="t-handoff t-branch-handoff" role="button" tabindex="0" data-handoff="${h(key)}" aria-label="${h(`Ticket: ${text}`)}"><path class="t-edge-hit" d="${path}"/><path class="t-branch-edge" data-stroke="${COMM_COLORS.ticket}" d="${path}" marker-end="url(#ar-ticket)" aria-hidden="true"/></g>`];
-  });
-  const key = Object.entries(STAGE_COLORS).map(([stage, color]) => `<span class="t-key-item"><i data-color="${color}"></i>${stage[0].toUpperCase()}${stage.slice(1)}</span>`).join('');
-  const edgeKey = `<div class="t-comm-key" aria-label="Communication line key"><span class="t-comm-item"><i data-line-color="${COMM_COLORS.ticket}"></i>Ticket</span><span class="t-comm-item"><i class="return" data-line-color="${COMM_COLORS.ticket}"></i>Sent back</span><span class="t-comm-item"><i class="message" data-line-color="${COMM_COLORS.message}"></i>Message</span></div>`;
-  const edgeDefs = [['ticket', COMM_COLORS.ticket], ['msg', COMM_COLORS.message], ['return', COMM_COLORS.ticket]].map(([id, color]) => `<marker id="ar-${id}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1.3 8.8 5 0 8.7z" data-fill="${color}"/></marker>`).join('');
-  put(canvas, `<div class="t-keys"><div class="t-stage-key" aria-label="Stage colours">${key}</div>${edgeKey}</div><svg viewBox="0 0 ${L.width} ${L.height}" id="topoSvg" width="${L.width}" height="${L.height}" role="group" aria-label="Ticket branches, agents, and hand-offs"><defs>${edgeDefs}</defs>
-    <g id="edges">${branchEdges.join('')}${edges.map(e => e.html).join('')}</g>
-   ${L.branches.map(({ ticket, top, laneX }) => {
-     const fullRequest = String(ticket.request || ticket.id);
-     const title = fullRequest.replace(/\s+https?:\/\/\S+/gi, '').replace(/\s+\d{4}-\d{2}-\d{2}\s*$/, '').trim();
-     const project = ticket.workspace || 'Unknown project';
-     const ticketNo = String(ticket.id || '');
-     const full = `${fullRequest} · ${project} · ${ticketNo}`;
-     const capacity = Math.max(8, Math.floor((L.width - laneX - 16) / 7));
-     const metaBudget = Math.max(8, Math.floor(capacity * 0.45));
-     const projectLimit = Math.max(1, Math.floor((metaBudget - ticketNo.length - 6) / 2));
-     const shortProject = project.length > projectLimit ? `${project.slice(0, Math.max(0, projectLimit - 1))}…` : project;
-     const shortTicket = ticketNo.length > projectLimit ? `${ticketNo.slice(0, Math.max(0, projectLimit - 1))}…` : ticketNo;
-     const metaLength = shortProject.length + shortTicket.length + 6;
-     const titleLimit = Math.max(1, capacity - metaLength);
-     const titlePart = title.length > titleLimit ? `${title.slice(0, Math.max(0, titleLimit - 1))}…` : title;
-     return `<text class="t-branch-title" x="${laneX}" y="${top + 17}" text-anchor="start"><title>${h(full)}</title>${h(titlePart)}<tspan class="t-branch-meta">${h(` · ${shortProject}`)}</tspan><tspan class="t-branch-number">${h(` · ${shortTicket}`)}</tspan></text>`;
-    }).join('')}
-     ${L.activeCount ? `<text class="t-group-title" x="8" y="${L.activeY + 16}">Working · ${L.activeCount}</text>` : ''}
-     <text class="t-group-title" x="8" y="${L.idleY + 16}">Idle · ${L.idleCount}</text>
-    ${L.nodes.map(n => {
-      const human = n.id === HUMAN, onTicket = n.seat || n.ticketBranchAgent, c = human ? null : condition(n), r = n.radius || L.circleR;
-      const selectedId = n.agentId || n.id;
-       const stageColor = human ? '#eef1f6' : STAGE_COLORS[n.column] || STAGE_COLORS.support;
-      const pct = human ? null : used(n), circumference = Math.round(2 * Math.PI * (r + 5) * 10) / 10;
-      const state = human ? 'Requests and answers' : n.seat ? (n.ticketBlocked || n.blocked ? 'Blocked' : n.working ? 'Working' : 'Done') : spoken(n);
-      const stateLabel = n.ticketBranchAgent && n.ticketBlocked && !state.toLowerCase().includes('blocked') ? `${state} · Blocked` : state;
-      const detail = onTicket ? `${n.workspace}, ${n.ticket}, ${n.stage}, ${stateLabel}` : `${n.job || ''}${n.job ? ', ' : ''}${stateLabel}`;
-       const fullName = human ? HUMAN_NAME : n.name;
-       const labelWidth = human ? Math.min(140, n.x * 2, (L.width - n.x) * 2) : Math.min(L.seatStep, n.x * 2, (L.width - n.x) * 2);
-       const nameFont = Math.max(12, Math.min(20, L.width * 0.0105));
-       const nameLimit = Math.max(1, Math.floor((L.phone ? labelWidth : Math.max(1, labelWidth - 16)) / (nameFont * 0.62)));
-       const shortName = fullName.length > nameLimit ? `${fullName.slice(0, Math.max(0, nameLimit - 1))}…` : fullName;
-       const statusFont = Math.max(12, Math.min(16, L.width * 0.009));
-       const statusLimit = Math.max(1, Math.floor((L.phone ? labelWidth : Math.max(1, labelWidth - 16)) / (statusFont * 0.62)));
-       const shortStateLabel = stateLabel.length > statusLimit ? `${stateLabel.slice(0, Math.max(0, statusLimit - 1))}…` : stateLabel;
-      const label = [fullName, n.job, onTicket ? n.workspace : null, onTicket ? n.ticket : null, onTicket ? n.stage : null, stateLabel, pct === null ? null : `${pct}% context`].filter(Boolean).join(', ');
-      const tip = onTicket ? `${n.request}: ${detail}` : `${detail}${pct === null ? ', context unknown' : `, ${pct}% context`}`;
-      const alert = !human && (c || n.blocked || n.ticketBlocked) ? `<path class="t-alert-mark" d="M${n.x + r - 7} ${n.y - r - 9}l10 18h-20z"/><text class="t-alert-text" x="${n.x + r - 7}" y="${n.y - r + 5}">!</text>` : '';
-      const ctxRing = pct === null ? '' : `<circle class="t-context-ring${pct >= 100 ? ' full' : pct >= 80 ? ' warn' : ''}" cx="${n.x}" cy="${n.y}" r="${r + 5}" stroke-dasharray="${(circumference * Math.min(100, pct) / 100).toFixed(1)} ${circumference}"/>`;
-      const workingRing = !human && n.working ? `<circle class="t-working-ring" cx="${n.x}" cy="${n.y}" r="${r + 11}"/>` : '';
-      const nodeCls = `t-node t-circle${human || near.has(n.id) || c || n.working ? '' : ' dim'}${selectedId === selected ? ' selected' : ''}${n.working ? ' working' : ''}${n.blocked || n.ticketBlocked ? ' blocked' : ''}${n.idle ? ' idle-agent' : ''}${human ? ' human' : ''}`;
-       const stageWord = human ? 'Ask' : onTicket
-         ? ({ route: 'Plan', plan: 'Plan', build: 'Build', test: 'Test', decide: 'Accept', accept: 'Accept' }[String(n.stage || '').toLowerCase()] || '')
-         : '';
-       return `<g class="${nodeCls} stage-${h(n.column || 'support')}" ${human ? '' : `role="button" tabindex="0" data-agent="${h(selectedId)}" data-focus="node-${h(selectedId)}"`} aria-label="${h(label || HUMAN_NAME)}"><title>${h(human ? HUMAN_NAME : `${labelOf(selectedId)} — ${tip}`)}</title>
-         ${selectedId === selected ? `<circle class="t-selection-ring" cx="${n.x}" cy="${n.y}" r="${r + 8}"/>` : ''}${ctxRing}${workingRing}<circle class="t-avatar-circle" cx="${n.x}" cy="${n.y}" r="${r}"/>
-         ${human ? '' : `<circle class="t-focus" cx="${n.x}" cy="${n.y}" r="${r + 13}"/>`}
-         <text class="t-initials" x="${n.x}" y="${n.y + 4}">${h(stageWord || initials(fullName))}</text>${alert}
-          <text class="t-circle-name" x="${n.x}" y="${n.y + r + 25}" text-anchor="middle"><title>${h(fullName)}</title>${h(shortName)}</text>
-          <text class="t-circle-status" x="${n.x}" y="${n.y + r + 42}" text-anchor="middle"><title>${h(stateLabel)}</title>${h(shortStateLabel)}</text>
-      </g>`;
-    }).join('')}</svg>`);
+  }).filter(Boolean).sort((a, b) => Number(a.hot) - Number(b.hot));
+
+  const nodeMeta = new Map();
+  const clipDefs = [];
+  const renderedNodes = L.nodes.map((n, idx) => {
+    const det = nodeDetailState(n);
+    const selectedId = n.human || n.origin ? null : (n.agentId || n.id);
+    const stageBright = STAGE_BRIGHT[n.column] || STAGE_BRIGHT.support;
+    const isSel = selectedId && selectedId === selected;
+    const inFocus = topoFocusTicket ? focusNodeIds.has(n.id) : true;
+    const dim = topoFocusTicket ? !inFocus : !(n.human || n.origin || nearSelected.has(n.id) || det.c || n.working);
+    const cardCls = [
+      't-node',
+      n.pooled ? 't-pool-card' : 't-station',
+      `stage-${h(n.column || 'support')}`,
+      n.human ? 'human' : '',
+      n.origin ? 'origin' : '',
+      n.working ? 'working' : '',
+      n.blocked || n.ticketBlocked ? 'blocked' : '',
+      det.c?.tone === 'crit' ? 'is-crit' : det.c?.tone === 'warn' ? 'is-warn' : '',
+      n.done ? 'done' : '',
+      n.state === 'benched' ? 'benched' : '',
+      isSel ? 'selected' : '',
+      dim ? 'dim' : '',
+    ].filter(Boolean).join(' ');
+
+    nodeMeta.set(n.id, { node: n, ...det });
+
+    const avR = n.pooled ? 11 : 10;
+    const avX = n.x + 19;
+    const avY = n.y + (n.pooled ? 23 : 21);
+    const hasPic = !n.human && !n.origin && picture(n.avatar);
+    let avatarContent = '';
+    if (hasPic) {
+      const clipId = `t-clip-${idx}`;
+      clipDefs.push(`<clipPath id="${clipId}"><circle cx="${avX}" cy="${avY}" r="${avR}"/></clipPath>`);
+      avatarContent = `<image href="${h(encodeURI(n.avatar))}" x="${avX - avR}" y="${avY - avR}" width="${avR * 2}" height="${avR * 2}" clip-path="url(#${clipId})" preserveAspectRatio="xMidYMid slice"/>`;
+    } else {
+      const avText = n.human ? 'JY' : n.origin ? (n.code || 'IO') : initials(det.fullName);
+      avatarContent = `<text class="t-av-txt" x="${avX}" y="${avY + (n.pooled ? 3.5 : 4)}">${h(avText)}</text>`;
+    }
+
+    const workRing = !n.human && !n.origin && n.working ? `<circle class="t-working-ring" cx="${avX}" cy="${avY}" r="${avR + 3.5}"/>` : '';
+    let alertMark = '';
+    if (!n.human && !n.origin && (n.blocked || n.ticketBlocked)) {
+      const ox = n.x + n.w - 18, oy = n.y - 6;
+      alertMark = `<g class="t-alert-group" aria-hidden="true"><path class="t-stop-mark" d="M${ox + 4.1} ${oy}h5.8l4.1 4.1v5.8l-4.1 4.1h-5.8L${ox} ${oy + 9.9}V${oy + 4.1}z"/><path class="stop-bar" d="M${ox + 3} ${oy + 5.6}h8v2.8h-8z"/></g>`;
+    } else if (!n.human && !n.origin && det.c) {
+      const toneCls = det.c.tone === 'warn' ? ' warn' : '';
+      alertMark = `<g class="t-alert-group" aria-hidden="true"><path class="t-alert-mark${toneCls}" d="M${n.x + n.w - 11} ${n.y - 6}l8 14h-16z"/><text class="t-alert-text" x="${n.x + n.w - 11}" y="${n.y + 6}">!</text></g>`;
+    }
+
+    const textX = avX + avR + 4;
+    const subX = n.pooled ? textX : n.x + 11;
+    const titleY = n.y + (n.pooled ? 20 : 26);
+    const subY = n.y + (n.pooled ? 37 : 48);
+    const hasTopPills = !n.human && !n.origin && !n.pooled && ((n.queuedCount > 0) || (n.activeCount > 1));
+    const maxNameChars = Math.floor((n.x + n.w - 2 - textX) / 8);
+    const maxSubChars = Math.floor((n.x + n.w - 8 - subX - (hasTopPills ? 52 : 0)) / 6.6);
+    const displayName = n.human ? HUMAN_NAME : clip(n.name, maxNameChars);
+
+    // Subtitle: role job or ticket workspace · stage.
+    const subText = n.human ? (jayWaiting ? `${jayWaiting} waiting` : 'Requests')
+      : n.origin ? clip(n.job || 'origin', maxSubChars)
+      : n.seat ? `${clip(n.workspace, Math.max(4, maxSubChars - 9))} · ${clip(n.stage, 6)}`
+      : clip(n.job || modelOf(n), maxSubChars);
+
+    // Right-side micro pills (queued/active) & context %.
+    let badgeHtml = '';
+    if (!n.human && !n.origin && !n.pooled) {
+      const pillsOut = [];
+      if (n.queuedCount > 0) pillsOut.push({ txt: `${n.queuedCount}q`, cls: 'warn' });
+      if (n.activeCount > 1) pillsOut.push({ txt: `${n.activeCount}×`, cls: 'info' });
+      let px = n.x + n.w - 8;
+      for (const p of pillsOut.reverse()) {
+        const pw = Math.max(22, p.txt.length * 7 + 8);
+        px -= pw;
+        badgeHtml += `<g class="t-mini-pill ${p.cls}" aria-hidden="true"><rect x="${px}" y="${n.y + 35}" width="${pw}" height="17" rx="8.5"/><text x="${px + pw / 2}" y="${n.y + 47.5}">${h(p.txt)}</text></g>`;
+        px -= 4;
+      }
+    }
+
+    // Telemetry micro-line (row 3) + bottom context progress bar.
+    let microHtml = '';
+    let ctxBarHtml = '';
+    if (!n.pooled) {
+      const barW = n.w - 16;
+      const barY = n.y + n.h - 6;
+      const microLimit = Math.floor((n.w - 18 - (det.pct === null ? 0 : 36)) / 6.4);
+      let microTxt = '';
+      let microCls = 't-micro';
+      if (n.human) {
+        microTxt = 'Decisions & asks';
+      } else if (n.origin) {
+        microTxt = n.fullName === 'fleet-api' ? 'Router & alerts' : 'CLI supervisor';
+      } else if (n.issue) {
+        microTxt = clip(n.issue.text, microLimit);
+        microCls += ' crit';
+      } else if (n.blocked || n.ticketBlocked) {
+        microTxt = n.working && n.nowDoing ? clip(n.nowDoing.label, microLimit) : 'Blocked';
+        microCls += n.working ? ' info' : ' warn';
+      } else if (n.working && n.nowDoing) {
+        microTxt = clip(n.nowDoing.label, microLimit);
+        microCls += ' info';
+      } else if (n.seat && n.done) {
+        microTxt = `Done · ${clip(n.ticket, Math.max(4, microLimit - 7))}`;
+      } else if (n.state === 'benched') {
+        microTxt = 'Benched';
+      } else {
+        microTxt = clip(`Idle ${ago(n.activityAt || n.lastAt, now).replace(/ ago$/, '')}`, microLimit);
+      }
+      const pctLabel = det.pct !== null ? `<text class="t-ctx-pct${det.pct >= 100 ? ' crit' : det.pct >= 80 ? ' warn' : ''}" x="${n.x + n.w - 8}" y="${n.y + 69}" text-anchor="end">${det.pct}%</text>` : '';
+      microHtml = `<text class="${microCls}" x="${n.x + 11}" y="${n.y + 69}">${h(microTxt)}</text>${pctLabel}`;
+      if (det.pct !== null) {
+        const fillW = Math.max(3, roundSvg(barW * Math.min(100, det.pct) / 100));
+        const fillColor = det.pct >= 100 ? '#ef4444' : det.pct >= 80 ? '#f59e0b' : '#6366f1';
+        ctxBarHtml = `<rect class="t-ctx-track" x="${n.x + 8}" y="${barY}" width="${barW}" height="3" rx="1.5"/><rect class="t-ctx-fill" data-fill="${fillColor}" x="${n.x + 8}" y="${barY}" width="${fillW}" height="3" rx="1.5"/>`;
+      } else if (!n.human && !n.origin) {
+        ctxBarHtml = `<rect class="t-ctx-track unknown" x="${n.x + 8}" y="${barY}" width="${barW}" height="2.5" rx="1.25"/>`;
+      }
+    } else if (det.pct !== null) {
+      const barW = n.w - 14;
+      const fillW = Math.max(3, roundSvg(barW * Math.min(100, det.pct) / 100));
+      const fillColor = det.pct >= 100 ? '#ef4444' : det.pct >= 80 ? '#f59e0b' : '#6366f1';
+      ctxBarHtml = `<rect class="t-ctx-track" x="${n.x + 7}" y="${n.y + n.h - 5}" width="${barW}" height="2.5" rx="1.25"/><rect class="t-ctx-fill" data-fill="${fillColor}" x="${n.x + 7}" y="${n.y + n.h - 5}" width="${fillW}" height="2.5" rx="1.25"/>`;
+    }
+
+    const interactiveAttrs = selectedId
+      ? `role="button" tabindex="0" data-agent="${h(selectedId)}" data-focus="node-${h(selectedId)}"`
+      : 'tabindex="0"';
+    const selRect = isSel ? `<rect class="t-selection-ring" x="${n.x - 3}" y="${n.y - 3}" width="${n.w + 6}" height="${n.h + 6}" rx="14"/>` : '';
+    const focusRect = `<rect class="t-focus" x="${n.x - 4}" y="${n.y - 4}" width="${n.w + 8}" height="${n.h + 8}" rx="15"/>`;
+
+    return `<g class="${cardCls}" data-node-id="${h(n.id)}" ${interactiveAttrs} aria-label="${h(det.label)}"><title>${h(n.human ? HUMAN_NAME : `${det.fullName} — ${det.tip}`)}</title>
+      ${selRect}${focusRect}
+      <rect class="t-card-bg" x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="11"/>
+      <rect class="t-stage-bar" data-fill="${stageBright}" x="${n.x + 2}" y="${n.y + 7}" width="3.5" height="${n.h - 14}" rx="1.75"/>
+      ${workRing}<circle class="t-av-circle" cx="${avX}" cy="${avY}" r="${avR}"/>
+      ${avatarContent}
+      <text class="t-card-name" x="${textX}" y="${titleY}">${h(displayName)}</text>
+      <text class="t-card-sub${n.human && jayWaiting ? ' warn' : ''}" x="${subX}" y="${subY}">${h(subText)}</text>
+      ${badgeHtml}${microHtml}${ctxBarHtml}${alertMark}
+    </g>`;
+  }).join('');
+
+  // Fit means the full width. Extra rows scroll down, so the letters never shrink to make room.
+  const availW = Math.max(360, minW - 6);
+  const fitScale = Math.max(0.9, Math.min(1, availW / L.width));
+  const scale = topoZoom === 'fit' ? fitScale : Number(topoZoom) || 1;
+  const svgW = Math.max(320, Math.round(L.width * scale));
+  const svgH = Math.max(240, Math.round(L.height * scale));
+
+  const edgeDefs = [
+    ['ticket', COMM_COLORS.ticket],
+    ['msg', COMM_COLORS.message],
+    ['return', COMM_COLORS.ticket],
+    ['warn', '#f59e0b'],
+    ['crit', '#ef4444'],
+  ].map(([id, color]) => `<marker id="ar-${id}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1.3 8.8 5 0 8.7z" data-fill="${color}"/></marker>`).join('');
+
+  const colBands = L.columns.map(col => {
+    const colColor = STAGE_BRIGHT[col.id] || STAGE_BRIGHT.support;
+    const countTxt = col.id === 'origin' ? '' : ` · ${col.count}`;
+    return `<g class="t-col-group" aria-hidden="true">
+      <rect class="t-col-band" x="${col.x - 6}" y="${col.y}" width="${col.w + 12}" height="${col.h}" rx="12"/>
+      <circle data-fill="${colColor}" cx="${col.x + 8}" cy="${col.y + 18}" r="4"/>
+      <text class="t-col-head" x="${col.x + 18}" y="${col.y + 22}">${h(col.name)}${countTxt}</text>
+    </g>`;
+  }).join('');
+
+  const poolHeader = L.poolTop !== null
+    ? `<text class="t-group-title" x="18" y="${L.poolTop + 14}">Idle &amp; benched · ${L.poolCount}</text><line class="t-pool-rule" x1="18" y1="${L.poolTop + 20}" x2="${L.width - 18}" y2="${L.poolTop + 20}"/>`
+    : '';
+
+  topoMeta = { nodes: nodeMeta, edges: edgeMeta, adj, ticketEdges: new Map() };
+  view.topoEdges = L.edges;
+
+  put(canvas, `<svg viewBox="0 0 ${L.width} ${L.height}" id="topoSvg" class="topo-constellation" width="${svgW}" height="${svgH}" role="group" aria-label="Fleet topology constellation"><defs>${edgeDefs}${clipDefs.join('')}</defs>${colBands}${poolHeader}<g id="edges">${renderedEdges.map(e => e.html).join('')}</g><g id="nodes">${renderedNodes}</g></svg>`);
+
+  // Compact HUD: inline mini key + live fleet stats + zoom controls.
+  const hud = $('topo-hud');
+  if (hud) {
+    const workingCnt = topologyAll.filter(s => s.working).length;
+    const troubleCnt = topologyAll.filter(s => condition(s) || s.blocked).length;
+    const zoomPct = Math.round(scale * 100);
+    const keyHtml = `<div class="t-comm-key" aria-label="Communication line key">
+      <span class="t-comm-item"><i data-line-color="${COMM_COLORS.ticket}"></i>Ticket</span>
+      <span class="t-comm-item"><i class="return" data-line-color="${COMM_COLORS.ticket}"></i>Sent back</span>
+      <span class="t-comm-item"><i class="message" data-line-color="${COMM_COLORS.message}"></i>Message</span>
+    </div>`;
+    const statsHtml = `<span class="hud-stats">${L.nodes.length} stations · ${workingCnt} working${troubleCnt ? ` · <strong class="hud-trouble">${troubleCnt} need attention</strong>` : ''} · ${renderedEdges.length} flows</span>`;
+    const zoomHtml = `<div class="hud-zoom" role="group" aria-label="Zoom">
+      <button type="button" class="hud-btn" data-topo-zoom="out" aria-label="Zoom out" title="Zoom out">−</button>
+      <button type="button" class="hud-btn${topoZoom === 'fit' ? ' active' : ''}" data-topo-zoom="fit" aria-pressed="${topoZoom === 'fit'}">Fit (${zoomPct}%)</button>
+      <button type="button" class="hud-btn${topoZoom === 1 ? ' active' : ''}" data-topo-zoom="1" aria-pressed="${topoZoom === 1}">100%</button>
+      <button type="button" class="hud-btn" data-topo-zoom="in" aria-label="Zoom in" title="Zoom in">+</button>
+    </div>`;
+    put(hud, `${keyHtml}${statsHtml}${zoomHtml}`);
+  }
+
+  canvas.scrollTop = scrollTop;
+  canvas.scrollLeft = scrollLeft;
+}
+const roundSvg = v => Math.round(v * 10) / 10;
+
+function renderPipelines(canvas, topologyAll, topoTickets, rawLinks, now) {
+  const scrollTop = canvas.scrollTop, scrollLeft = canvas.scrollLeft;
+  const tStrip = $('topo-tickets');
+  if (tStrip) { tStrip.hidden = true; put(tStrip, ''); }
+
+  const P = pipelineModel(topologyAll, topoTickets, rawLinks, view.detailLinks, now);
+  const trackCards = P.tracks.map(track => {
+    const tone = track.state === 'blocked' ? 'crit' : track.state === 'open' ? 'info' : 'ok';
+    const stateLabel = track.state === 'blocked' ? 'Blocked' : track.state === 'open' ? 'Open' : 'Done';
+    const stepsHtml = track.steps.map((step, i) => {
+      const stageColor = STAGE_BRIGHT[step.col] || STAGE_BRIGHT.support;
+      const cls = [
+        'pipe-step',
+        step.human ? 'human' : '',
+        step.working ? 'working' : '',
+        step.blocked ? 'blocked' : '',
+        step.id === selected ? 'selected' : '',
+        step.sentBack ? 'sent-back' : '',
+      ].filter(Boolean).join(' ');
+      const attrs = step.human
+        ? `aria-label="${h(`${step.name}, origin`)}"`
+        : `role="button" tabindex="0" data-agent="${h(step.id)}" aria-label="${h(`${step.name}${step.job ? `, ${step.job}` : ''}, ${step.stage || step.state}`)}"`;
+      const arrow = i > 0 ? (step.handoffKey
+        ? `<button type="button" class="pipe-conn${step.sentBack ? ' return' : ''}" data-handoff="${h(step.handoffKey)}" aria-label="${h(`${P.tracks.find(x => x.id === track.id)?.steps[i - 1]?.name || ''} to ${step.name}${step.sentBack ? ' (sent back)' : ''}`)}" title="${step.sentBack ? 'Sent back — click for details' : 'Click for hand-off details'}">${step.sentBack ? '↩' : '→'}</button>`
+        : `<span class="pipe-conn static" aria-hidden="true">${step.sentBack ? '↩' : '→'}</span>`) : '';
+      const stepBody = `<span class="pipe-step-dot" data-color="${stageColor}"></span><span class="pipe-step-body"><span class="pipe-step-name">${h(step.name)}</span><span class="pipe-step-meta">${h(step.stage || step.job || step.state)}${step.working ? ' · running' : step.blocked ? ' · blocked' : ''}</span></span>`;
+      const nodeEl = step.human
+        ? `<div class="${cls}" ${attrs}>${stepBody}</div>`
+        : `<button type="button" class="${cls}" ${attrs}>${stepBody}</button>`;
+      return `<span class="pipe-unit">${arrow}${nodeEl}</span>`;
+    }).join('');
+    const blockerBanner = track.error
+      ? `<div class="pipe-blocker" role="status"><span class="pill crit">Blocked</span><span>${h(track.error)}</span>${track.state === 'blocked' ? `<button type="button" class="pipe-unblock" data-need="${h(track.id)}">Resolve…</button>` : ''}</div>`
+      : '';
+    const reqText = String(track.request || track.id).trim();
+    const reqFirst = reqText.split('\n')[0];
+    const isLongReq = reqText.length > 180 || reqText.includes('\n');
+    const reqHtml = isLongReq
+      ? `<p class="pipe-request">${h(clip(reqFirst, 180))}</p><details class="pipe-req-more"><summary>Full request</summary><p class="pipe-req-full">${h(reqText)}</p></details>`
+      : `<p class="pipe-request">${h(reqText)}</p>`;
+    return `<article class="pipe-card ${tone}">
+      <header class="pipe-head">
+        <div class="pipe-badges"><span class="pill ${tone}">${stateLabel}</span><span class="pill neutral">${h(track.workspace)}</span><span class="pill neutral mono">${h(track.id)}</span>${track.stage ? `<span class="pill neutral">${h(track.stage)}</span>` : ''}</div>
+        <span class="age">${h(track.age)}</span>
+      </header>
+      ${reqHtml}
+      ${blockerBanner}
+      <div class="pipe-stepper">${stepsHtml}</div>
+    </article>`;
+  }).join('');
+
+  const unattachedHtml = P.unattached.length ? `<section class="pipe-section">
+    <h3 class="pipe-sec-title">Active outside tickets (${P.unattached.length})</h3>
+    <div class="pipe-agent-grid">${P.unattached.map(s => {
+      const c = condition(s);
+      return `<button type="button" class="pipe-agent-card${s.id === selected ? ' selected' : ''}${c ? ` ${c.tone}` : ''}" data-agent="${h(s.id)}">
+        <div class="pipe-agent-top"><strong>${h(s.name)}</strong>${s.job ? ` <span class="agent-job">${h(s.job)}</span>` : ''}${c ? `<span class="pill ${c.tone}">${h(c.text)}</span>` : `<span class="pill info">Working</span>`}</div>
+        <p class="pipe-agent-now">${h(s.issue?.text || s.nowDoing?.label || modelOf(s))}</p>
+      </button>`;
+    }).join('')}</div>
+  </section>` : '';
+
+  const msgHtml = P.directMessages.length ? `<section class="pipe-section">
+    <h3 class="pipe-sec-title">Direct messages (last 6h · ${P.directMessages.length})</h3>
+    <div class="pipe-msg-list">${P.directMessages.map(m => {
+      const tone = m.state === 'dead' ? 'crit' : m.state === 'escalated' ? 'warn' : 'neutral';
+      return `<button type="button" class="pipe-msg-row" data-handoff="${h(m.key)}">
+        <span class="pill ${tone}">${h(m.state || 'sent')}</span>
+        <span class="pipe-msg-route">${h(m.fromName)} → ${h(m.toName)}</span>
+        <span class="pipe-msg-text">${h(m.text)}</span>
+        <span class="age">${h(m.age)}</span>
+      </button>`;
+    }).join('')}</div>
+  </section>` : '';
+
+  const emptyState = !P.tracks.length && !P.unattached.length && !P.directMessages.length
+    ? '<p class="pipe-empty">No open tickets, active agents, or recent messages match this filter.</p>'
+    : '';
+
+  topoMeta = { nodes: new Map(), edges: new Map(), adj: new Map(), ticketEdges: new Map() };
+  view.topoEdges = [];
+  put(canvas, `<div class="pipe-view">${trackCards ? `<section class="pipe-section"><h3 class="pipe-sec-title">Ticket pipelines (${P.tracks.length})</h3><div class="pipe-list">${trackCards}</div></section>` : ''}${unattachedHtml}${msgHtml}${emptyState}</div>`);
+
+  const hud = $('topo-hud');
+  if (hud) {
+    put(hud, `<span class="hud-stats">${P.tracks.length} ticket ${P.tracks.length === 1 ? 'pipeline' : 'pipelines'} · ${P.unattached.length} unattached active · ${P.directMessages.length} direct messages</span><span class="sub-note">Click any step to inspect · Click any arrow to read hand-off</span>`);
+  }
   canvas.scrollTop = scrollTop;
   canvas.scrollLeft = scrollLeft;
 }
 
-const clock = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+function drawTopology() {
+  const now = Date.now();
+  const canvas = $('topo');
+  const topologyAll = filter.show === 'working' || filter.show === 'ateam'
+    ? view.shown
+    : [...view.shown, ...view.all.filter(s => s.seat && !s.working && (filter.show !== 'project' || s.workspace === filter.project))];
+  put($('topo-agent-filters'), agentFilterControls('topology', view.all, view.links, now, view.d));
+  put($('topo-lens'), `<button type="button" class="chip${topoLayout === 'map' ? ' active' : ''}" id="topo-lens-map" data-topo-lens="map" aria-pressed="${topoLayout === 'map'}">Map</button><button type="button" class="chip${topoLayout === 'pipelines' ? ' active' : ''}" id="topo-lens-pipelines" data-topo-lens="pipelines" aria-pressed="${topoLayout === 'pipelines'}">Pipelines</button><button type="button" class="chip${topoLayout === 'constellation' ? ' active' : ''}" id="topo-lens-constellation" data-topo-lens="constellation" aria-pressed="${topoLayout === 'constellation'}">Constellation</button>`);
+  put($('topo-chips'), chips('topo', [['all', 'All flows'], ['ticket', `<span class="dot" data-color="${COMM_COLORS.ticket}"></span>Tickets`], ['msg', `<span class="dot" data-color="${COMM_COLORS.message}"></span>Messages`]]) + (SAMPLE ? '<button type="button" class="chip primary" id="simulate">Simulate a hand-off</button>' : ''));
+  drawTopoLegend();
+
+  const topoTickets = (view.d.tickets || []).filter(t => filter.show !== 'project' || !filter.project || t.workspace === filter.project);
+  const activeTicketIds = new Set(topoTickets.filter(t => ['open', 'blocked'].includes(t.state)).map(t => String(t.id)));
+  const seenKeys = new Set(view.links.map(l => l.key));
+  const combinedLinks = [
+    ...view.links,
+    ...(view.detailLinks || []).filter(l => l.kind === 'ticket' && activeTicketIds.has(String(l.ticket)) && !seenKeys.has(l.key)),
+  ];
+  const rawLinks = combinedLinks.filter(l => (filter.topo === 'all' || kindOf(l) === filter.topo)
+    && (filter.show !== 'project' || !l.ticket || topoTickets.some(t => String(t.id) === String(l.ticket))));
+
+  if (topoLayout === 'map') renderMapTopology();
+  else if (topoLayout === 'pipelines') renderPipelines(canvas, topologyAll, topoTickets, rawLinks, now);
+  else renderConstellation(canvas, topologyAll, topoTickets, rawLinks, now);
+}
+
+function applyTopoHoverHighlight(kind, id) {
+  const svg = $('topoSvg');
+  if (!svg?.querySelectorAll) return;
+  for (const el of svg.querySelectorAll('.is-hover')) el.classList.remove('is-hover');
+  if (!kind || !id) { svg.classList.remove('topo-has-hover'); return; }
+  svg.classList.add('topo-has-hover');
+  if (kind === 'node') {
+    const entry = topoMeta.adj.get(id);
+    for (const el of svg.querySelectorAll('.t-node')) {
+      const nid = el.dataset.nodeId;
+      if (nid === id || entry?.nodes.has(nid)) el.classList.add('is-hover');
+    }
+    for (const el of svg.querySelectorAll('.t-handoff')) {
+      if (entry?.edges.has(el.dataset.edgeKey)) el.classList.add('is-hover');
+    }
+  } else if (kind === 'edge') {
+    const e = topoMeta.edges.get(id);
+    for (const el of svg.querySelectorAll('.t-handoff')) {
+      if (el.dataset.edgeKey === id) el.classList.add('is-hover');
+    }
+    for (const el of svg.querySelectorAll('.t-node')) {
+      const nid = el.dataset.nodeId;
+      if (e && (nid === e.from || nid === e.to)) el.classList.add('is-hover');
+    }
+  }
+}
+
+function positionHovercard(card, anchorEl) {
+  if (!card || !anchorEl || typeof anchorEl.getBoundingClientRect !== 'function' || typeof innerWidth !== 'number') return;
+  const r = anchorEl.getBoundingClientRect();
+  const cw = card.offsetWidth || 300;
+  const ch = card.offsetHeight || 160;
+  let left = r.right + 12;
+  if (left + cw > innerWidth - 14) left = r.left - cw - 12;
+  if (left < 12) left = Math.max(12, Math.min(innerWidth - cw - 12, r.left));
+  let top = r.top;
+  if (top + ch > innerHeight - 14) top = Math.max(58, innerHeight - ch - 14);
+  if (top < 58) top = 58;
+  card.style.left = `${Math.round(left)}px`;
+  card.style.top = `${Math.round(top)}px`;
+}
+
+function showTopoHover(kind, id, anchorEl) {
+  const card = $('topo-hovercard');
+  if (!card || topoHoverSuppress) return;
+  const now = Date.now();
+  let html = '';
+  if (kind === 'node') {
+    const info = topoMeta.nodes.get(id);
+    if (!info) return;
+    const n = info.node;
+    const badgeHtml = info.human ? '<span class="pill neutral">Human supervisor</span>'
+      : info.origin ? '<span class="pill neutral">External origin</span>'
+      : pills(n);
+    const metaParts = info.human ? ['Directs tickets & decisions']
+      : info.origin ? [n.job, info.fullName].filter(Boolean)
+      : [n.job, n.model ? modelOf(n) : null, n.lane || null].filter(Boolean);
+    const ctxTxt = info.pct === null ? 'unknown' : `${compact(n.tokens)} / ${compact(n.limit)} (${info.pct}%)`;
+    const bodyBlock = n.issue ? `<div class="thc-alert crit">${h(n.issue.text)}</div>`
+      : n.working && n.nowDoing ? `<div class="thc-now">${h(n.nowDoing.label)}${n.nowDoing.cwd ? ` · <span class="mono">${h(shortDir(n.nowDoing.cwd))}</span>` : ''}</div>`
+      : info.onTicket ? `<div class="thc-ticket"><strong>${h(n.ticket)}</strong> · ${h(n.workspace)} · ${h(n.stage)}<p>${h(n.request)}</p></div>` : '';
+    const statsBlock = !info.human && !info.origin
+      ? `<div class="thc-stats"><span>Context: <strong>${h(ctxTxt)}</strong></span>${n.today !== null ? `<span>Today: <strong>${h(compact(n.today))}</strong></span>` : ''}${n.queuedCount > 0 ? `<span class="warn">Queued: <strong>${n.queuedCount}</strong></span>` : ''}${n.activeCount > 1 ? `<span>Sessions: <strong>${n.activeCount}</strong></span>` : ''}</div>`
+      : '';
+    const footHint = info.human ? 'Origin of requests & approvals' : info.origin ? 'External system sender' : n.seat ? 'Click to inspect ticket seat' : 'Click to inspect · Enter for Assistant · Right-click for wheel';
+    html = `<div class="thc-head"><div><div class="thc-title">${h(info.fullName)}</div><div class="thc-sub">${h(metaParts.join(' · '))}</div></div><div class="thc-badges">${badgeHtml}</div></div>${bodyBlock}${statsBlock}<div class="thc-foot">${h(footHint)}</div>`;
+  } else if (kind === 'edge') {
+    const e = topoMeta.edges.get(id);
+    if (!e) return;
+    const stateTxt = e.state || (e.ticket?.state) || '';
+    const pillCls = e.state === 'dead' ? 'crit' : e.state === 'escalated' ? 'warn' : e.kind === 'ticket' ? 'info' : 'neutral';
+    html = `<div class="thc-head"><div><div class="thc-title">${h(e.fromName)} → ${h(e.toName)}</div><div class="thc-sub">${h(e.kindWord)}${e.ticket ? ` · ${h(e.ticket.workspace)} · ${h(e.ticket.id)}` : ''}</div></div><div class="thc-badges">${stateTxt ? `<span class="pill ${pillCls}">${h(stateTxt)}</span>` : ''}${e.count > 1 ? `<span class="pill neutral mono">×${e.count}</span>` : ''}</div></div><div class="thc-msg">${h(clip(e.text || e.ticket?.request || 'Click to read full message', 220))}</div><div class="thc-foot">${e.at ? `${h(ago(e.at, now))} · ` : ''}Click line for full details</div>`;
+  }
+  if (!html) return;
+  topoActiveHover = { kind, id };
+  applyTopoHoverHighlight(kind, id);
+  put(card, html);
+  card.hidden = false;
+  positionHovercard(card, anchorEl);
+}
+
+function hideTopoHover() {
+  clearTimeout(topoHoverTimer);
+  clearTimeout(topoHideTimer);
+  topoActiveHover = null;
+  const card = $('topo-hovercard');
+  if (card) card.hidden = true;
+  applyTopoHoverHighlight(null, null);
+}
+
 function drawActivity(d, now) {
   const inc = incidents(d, now);
   const incAgents = new Set(inc.filter(x => x.agent).map(x => x.agent));
@@ -751,8 +1203,22 @@ function renderInspectorSession(s) {
 
 let down = false;
 addEventListener('pointerdown', () => { down = true; });
-addEventListener('pointerup', () => { setTimeout(() => { down = false; }, 0); });
-addEventListener('pointercancel', () => { down = false; });
+addEventListener('pointerup', () => {
+  setTimeout(() => { down = false; }, 0);
+  if (topoPanStart) {
+    topoPanStart = null;
+    $('topo')?.classList?.remove('panning');
+    setTimeout(() => { topoPanMoved = false; }, 0);
+  }
+});
+addEventListener('pointercancel', () => {
+  down = false;
+  if (topoPanStart) {
+    topoPanStart = null;
+    $('topo')?.classList?.remove('panning');
+    topoPanMoved = false;
+  }
+});
 function draw() {
   // A redraw between mouse down and mouse up would swallow the click.
   if (down) return void setTimeout(draw, 150);
@@ -945,10 +1411,11 @@ function connectEvents() {
 }
 
 function pulse(m) {
-  if (calm.matches) return;
+  if (!m || calm.matches) return;
   if (page === 'topology') {
-    const key = `${m.from}>${m.to}>${m.kind}${m.ticket ? `>${m.ticket}` : ''}`;
-    const line = $('topo').querySelector(`.t-edge[data-key="${CSS.escape(key)}"]`);
+    const key = m.key || `${m.from}>${m.to}>${m.kind}${m.ticket ? `>${m.ticket}` : ''}`;
+    const line = $('topo').querySelector(`.t-edge[data-key="${CSS.escape(key)}"]`)
+      || $('topo').querySelector(`.t-edge[data-raw-key="${CSS.escape(key)}"]`);
     if (!line) return;
     const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     p.setAttribute('class', 't-pulse'); p.setAttribute('pathLength', '100'); p.setAttribute('d', line.getAttribute('d'));
@@ -1328,7 +1795,7 @@ function pick(id) {
   if (!SAMPLE && !agentNow(id)?.seat) enrichLiveDetails(Date.now()).then(() => draw());
   draw();
   if (page === 'topology') {
-    const area = $('topo'), node = [...area.querySelectorAll('.t-node[data-agent]')].find(el => el.dataset.agent === id);
+    const area = $('topo'), node = [...area.querySelectorAll('.t-node[data-agent], .pipe-step[data-agent], .pipe-agent-card[data-agent]')].find(el => el.dataset.agent === id);
     if (node) {
       const frame = area.getBoundingClientRect(), bounds = node.getBoundingClientRect();
       if (bounds.top < frame.top) area.scrollTop -= frame.top - bounds.top;
@@ -1338,7 +1805,7 @@ function pick(id) {
     }
   }
 }
-function show(name) { page = name; history.replaceState(null, '', `#${name}`); draw(); }
+function show(name) { hideTopoHover(); page = name; history.replaceState(null, '', `#${name}`); draw(); }
 const SEAT_ACTIONS = new Set(['stop', 'read']);
 const act = id => { const s = agentNow(selected); if (s && DO[id] && (!s.seat || SEAT_ACTIONS.has(id))) DO[id](s); };
 
@@ -1441,14 +1908,45 @@ document.addEventListener('click', e => {
     return;
   }
   const doing = on('[data-do]'), openChat = on('[data-open-chat]'), need = on('[data-need]'), row = on('[data-row]'), chip = on('[data-filter]'), tab = on('[data-view]'), agent = on('[data-agent]');
+  const topoLens = on('[data-topo-lens]'), topoTicket = on('[data-topo-ticket]'), topoZoomBtn = on('[data-topo-zoom]');
   closeWheel();
   if (e.target === $('palette')) return $('palette').close();
+  if (topoPanMoved) { topoPanMoved = false; return; }
   if (openChat) return assistant.openAgent(openChat.dataset.openChat, { fromAction: true, prefillError: true });
   if (doing) return act(doing.dataset.do);
   if (need) return handle(need.dataset.need);
   if (on('#open-inbox-history')) return openInboxHistory();
   if (on('#quota-strip')) return openQuotaModal();
   if (row) return choose(Number(row.dataset.row));
+  if (topoLens) {
+    topoLayout = ['map', 'pipelines', 'constellation'].includes(topoLens.dataset.topoLens) ? topoLens.dataset.topoLens : 'map';
+    localStorage.setItem('fleet-controller-topo-layout', topoLayout);
+    hideTopoHover();
+    $('topo').scrollTop = $('topo').scrollLeft = 0;
+    return draw();
+  }
+  if (topoTicket) {
+    const tid = topoTicket.dataset.topoTicket || null;
+    topoFocusTicket = topoFocusTicket === tid ? null : tid;
+    hideTopoHover();
+    return draw();
+  }
+  if (topoZoomBtn) {
+    const mode = topoZoomBtn.dataset.topoZoom;
+    if (mode === 'fit') topoZoom = 'fit';
+    else if (mode === '1') topoZoom = 1;
+    else {
+      const svg = $('topoSvg');
+      const cur = topoZoom === 'fit'
+        ? (svg && Number(svg.getAttribute('width')) && Number(svg.getAttribute('viewBox')?.split(' ')[2])
+          ? Number(svg.getAttribute('width')) / Number(svg.getAttribute('viewBox').split(' ')[2])
+          : 1)
+        : Number(topoZoom) || 1;
+      topoZoom = Math.max(0.55, Math.min(1.8, Math.round((cur + (mode === 'in' ? 0.15 : -0.15)) * 20) / 20));
+    }
+    hideTopoHover();
+    return draw();
+  }
   if (chip) {
     const changingAgentFilter = chip.dataset.filter === 'show' && filter.show !== chip.dataset.value;
     filter[chip.dataset.filter] = chip.dataset.value;
@@ -1461,7 +1959,11 @@ document.addEventListener('click', e => {
   if (on('#open-assistant')) return assistant.togglePanel();
   if (on('#open-palette')) return openPalette();
   if (on('#test-mode')) return toggleTestMode();
-  if (on('#simulate')) return pulse(view.links[Math.floor(Math.random() * view.links.length)]);
+  if (on('#simulate')) {
+    const pool = view.topoEdges?.length ? view.topoEdges : view.links;
+    if (pool.length) pulse(pool[Math.floor(Math.random() * pool.length)]);
+    return;
+  }
   if (!agent) return;
   pick(agent.dataset.agent);
   // On a narrow screen the controls sit below the board, so go to them.
@@ -1566,6 +2068,7 @@ document.addEventListener('contextmenu', e => {
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); return $('palette').open ? $('palette').close() : document.querySelector('dialog[open]') || openPalette(); }
   if (e.key === 'Escape') {
+    if (topoActiveHover) { e.preventDefault(); topoHoverSuppress = true; hideTopoHover(); return; }
     if (handoffDetail) { e.preventDefault(); closeHandoff(); return; }
     closeWheel();
     if (!document.querySelector('dialog[open]') && e.target.closest?.('#assistant-panel') && !e.target.closest?.('textarea, input, select')) {
@@ -1597,5 +2100,208 @@ document.addEventListener('keydown', e => {
 });
 addEventListener('resize', () => { if (view) { draw(); assistant.render(); } });
 
+// Topology hovercard (WCAG 1.4.13 hoverable, persistent, Esc-dismissible) & canvas drag-to-pan.
+const topoEl = $('topo'), topoCardEl = $('topo-hovercard');
+if (topoEl?.addEventListener) {
+  const hoverTargetOf = el => el?.closest?.('.t-node[data-node-id], .t-handoff[data-edge-key]') || null;
+  const scheduleHover = (target, delay) => {
+    clearTimeout(topoHoverTimer);
+    clearTimeout(topoHideTimer);
+    topoHoverSuppress = false;
+    const nodeId = target.dataset.nodeId;
+    const edgeKey = target.dataset.edgeKey;
+    const kind = nodeId ? 'node' : 'edge';
+    const id = nodeId || edgeKey;
+    if (!id) return;
+    if (topoActiveHover?.kind === kind && topoActiveHover?.id === id) return;
+    topoHoverTimer = setTimeout(() => showTopoHover(kind, id, target), topoActiveHover ? 40 : delay);
+  };
+  topoEl.addEventListener('pointerover', e => {
+    if (topoPanStart) return;
+    const target = hoverTargetOf(e.target);
+    if (!target || hoverTargetOf(e.relatedTarget) === target) return;
+    scheduleHover(target, 160);
+  });
+  topoEl.addEventListener('pointerout', e => {
+    const target = hoverTargetOf(e.target);
+    if (!target || hoverTargetOf(e.relatedTarget) === target) return;
+    clearTimeout(topoHoverTimer);
+    if (e.relatedTarget?.closest?.('#topo-hovercard')) return;
+    topoHideTimer = setTimeout(hideTopoHover, 140);
+  });
+  topoEl.addEventListener('focusin', e => {
+    const target = hoverTargetOf(e.target);
+    if (!target) return;
+    scheduleHover(target, 200);
+  });
+  topoEl.addEventListener('focusout', e => {
+    const target = hoverTargetOf(e.target);
+    if (!target) return;
+    if (e.relatedTarget?.closest?.('#topo-hovercard')) return;
+    clearTimeout(topoHoverTimer);
+    topoHideTimer = setTimeout(hideTopoHover, 100);
+  });
+  topoEl.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || e.target.closest?.('.t-node, .t-handoff, button, a, input, select')) return;
+    if (topoEl.scrollWidth <= topoEl.clientWidth + 2 && topoEl.scrollHeight <= topoEl.clientHeight + 2) return;
+    topoPanStart = { x: e.clientX, y: e.clientY, left: topoEl.scrollLeft, top: topoEl.scrollTop };
+    topoPanMoved = false;
+    topoEl.classList.add('panning');
+  });
+  topoEl.addEventListener('pointermove', e => {
+    if (!topoPanStart) return;
+    const dx = e.clientX - topoPanStart.x, dy = e.clientY - topoPanStart.y;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) topoPanMoved = true;
+    topoEl.scrollLeft = topoPanStart.left - dx;
+    topoEl.scrollTop = topoPanStart.top - dy;
+  });
+}
+if (topoCardEl?.addEventListener) {
+  topoCardEl.addEventListener('pointerenter', () => clearTimeout(topoHideTimer));
+  topoCardEl.addEventListener('pointerleave', () => { topoHideTimer = setTimeout(hideTopoHover, 120); });
+}
+
+// Popover="hint" fallback and aria-expanded sync for #topo-legend (Modern Web Guidance).
+try {
+  if (typeof document.createElement === 'function') {
+    const probe = document.createElement('div');
+    if ('popover' in probe) {
+      probe.popover = 'hint';
+      if (probe.popover !== 'hint') {
+        document.addEventListener('beforetoggle', ({ target, newState }) => {
+          if (newState === 'open' && target?.id === 'topo-legend') target.popover = 'auto';
+        }, true);
+      }
+    }
+    document.addEventListener('toggle', ({ target, newState }) => {
+      if (target?.id === 'topo-legend') $('topo-legend-btn')?.setAttribute('aria-expanded', String(newState === 'open'));
+    }, true);
+  }
+} catch { /* progressive enhancement optional */ }
+
 await refresh();
 if (!SAMPLE) setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+function renderMapTopology() {
+  const canvas = $('topo'), scrollTop = canvas.scrollTop, scrollLeft = canvas.scrollLeft;
+  const topologyAll = filter.show === 'working' || filter.show === 'ateam'
+    ? view.shown
+    : [...view.shown, ...view.all.filter(s => s.seat && !s.working && (filter.show !== 'project' || s.workspace === filter.project))];
+  put($('topo-agent-filters'), agentFilterControls('topology', view.all, view.links, Date.now(), view.d));
+  put($('topo-chips'), chips('topo', [['all', 'All flows'], ['ticket', `<span class="dot" data-color="${COMM_COLORS.ticket}"></span>Tickets`], ['msg', `<span class="dot" data-color="${COMM_COLORS.message}"></span>Messages`]]) + (SAMPLE ? '<button type="button" class="chip primary" id="simulate">Simulate a hand-off</button>' : ''));
+  const rawLinks = view.links.filter(l => filter.topo === 'all' || kindOf(l) === filter.topo);
+  const box = canvas.getBoundingClientRect();
+  const L = circleLayout(topologyAll, view.d.tickets || [], rawLinks, { minWidth: canvas.clientWidth || box.width, minHeight: canvas.clientHeight || box.height });
+  const links = rawLinks.map(l => {
+    const route = l.ticket ? L.routes.get(String(l.ticket)) : null;
+    return { ...l, agentFrom: l.from, agentTo: l.to, from: route?.get(l.from) || L.alias.get(l.from) || l.from, to: route?.get(l.to) || L.alias.get(l.to) || l.to };
+  });
+  const places = new Map(L.nodes.map(n => [n.id, n]));
+  const touches = l => l.agentFrom === selected || l.agentTo === selected || l.from === selected || l.to === selected;
+  const near = new Set([selected, ...links.filter(touches).flatMap(l => [l.from, l.to, l.agentFrom, l.agentTo])]);
+  const ticketMoves = new Map();
+  for (const link of links.filter(l => l.kind === 'ticket')) {
+    const row = ticketMoves.get(link.ticket) || [];
+    row.push(link);
+    ticketMoves.set(link.ticket, row);
+  }
+  const edges = links.map(l => {
+    const a = places.get(l.from), b = places.get(l.to);
+    if (!a || !b) return '';
+    const back = l.kind === 'ticket' && l.sentBack, kind = kindOf(l);
+    const branch = l.kind === 'ticket' ? L.branches.find(row => String(row.ticket.id) === String(l.ticket)) : null;
+    const jayBranch = branch && (l.agentFrom === HUMAN || l.from === HUMAN);
+    const pathPoints = jayBranch
+      ? (() => {
+          const route = L.routes.get(String(l.ticket));
+          const target = route?.get(l.to) || l.to;
+          return L.branchPaths.find(item => String(item.ticket) === String(l.ticket)
+            && String(item.target) === String(target))?.points || [];
+        })()
+      : L.linkPaths.find(item => item.key === l.key)?.points || [];
+    const path = pathPoints.length ? `M${pathPoints.map(point => `${point[0]} ${point[1]}`).join('L')}` : '';
+    if (!path) return '';
+    const sender = l.kind === 'ticket' && l.from === HUMAN ? l.sender : null;
+    const ticket = l.ticket ? (view.d.tickets || []).find(t => String(t.id) === String(l.ticket)) : null;
+    const endpointName = id => {
+      const node = places.get(id);
+      return node?.ticketBranchAgent || node?.seat ? `${node.name}${node.job ? ` (${node.job})` : ''}` : labelOf(id);
+    };
+    const title = `${sender ? `${HUMAN_NAME} (sender: ${sender})` : endpointName(l.from)} to ${endpointName(l.to)}${ticket ? `, ${ticket.workspace || 'Unknown project'}, ${ticket.stage || l.stage || 'unknown stage'}, ${l.ticket}, ${ticket.state}` : ''}: ${l.text}`;
+    const newest = l.kind === 'ticket' && ticket?.state === 'open' && ticket.hops?.at(-1)?.state === 'running' && l.at === Math.max(...(ticketMoves.get(l.ticket) || []).map(x => x.at));
+    const marker = back ? 'ar-return' : `ar-${kind}`;
+    const cls = `t-edge ${kind}${l.kind === 'message' ? ' dash' : ''}${back ? ' return dash' : ''}${newest ? ' newest' : ''}${touches(l) ? ' hot' : ' dim'}`;
+    const description = `${back ? 'Sent back' : l.kind === 'ticket' ? 'Ticket' : 'Message'}: ${title}${l.count > 1 ? ` (${l.count} hand-offs)` : ''}`;
+    return { hot: touches(l), html: `<g class="t-handoff" role="button" tabindex="0" data-handoff="${h(l.key)}" aria-label="${h(description)}"><path class="t-edge-hit" d="${path}"/><path class="${cls}" data-stroke="${commColor(l)}" d="${path}" marker-end="url(#${marker})" aria-hidden="true"/></g>${l.count > 1 ? `<text class="t-edge-count" x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 - 8}" aria-hidden="true">${l.count}</text>` : ''}` };
+   }).filter(Boolean).sort((a, b) => a.hot - b.hot);
+  const branchEdges = filter.topo === 'msg' ? [] : L.branches.flatMap(({ ticket, ids }) => {
+    const first = places.get(ids[1]), jay = places.get(HUMAN);
+    if (!first || !jay || links.some(l => l.kind === 'ticket' && String(l.ticket) === String(ticket.id))) return [];
+    const name = `${first.name || labelOf(first.id)}${first.job ? ` (${first.job})` : ''}`;
+    const text = `Jay to ${name}: ${ticket.workspace || 'Unknown project'}, ${ticket.stage || 'unknown stage'}, ${ticket.id}, ${ticket.state}`;
+     const points = L.branchPaths.find(item => String(item.ticket) === String(ticket.id)
+       && String(item.target) === String(ids[1]))?.points || [];
+    const path = points.length ? `M${points.map(point => `${point[0]} ${point[1]}`).join('L')}` : '';
+    const to = first.agentId || first.id;
+    const key = `${HUMAN}>${ids[1]}>ticket>${ticket.id}`;
+    view.detailLinks.push({ key, kind: 'ticket', ticket: ticket.id, count: 1, moves: [{ id: `${ticket.id}:first`, kind: 'ticket', from: HUMAN, to, at: Date.parse(ticket.hops?.[0]?.started || '') || 0, ticket: ticket.id, request: String(ticket.request || ''), text: String(ticket.request || '') }] });
+    return [`<g class="t-handoff t-branch-handoff" role="button" tabindex="0" data-handoff="${h(key)}" aria-label="${h(`Ticket: ${text}`)}"><path class="t-edge-hit" d="${path}"/><path class="t-branch-edge" data-stroke="${COMM_COLORS.ticket}" d="${path}" marker-end="url(#ar-ticket)" aria-hidden="true"/></g>`];
+  });
+  const key = Object.entries(STAGE_COLORS).map(([stage, color]) => `<span class="t-key-item"><i data-color="${color}"></i>${stage[0].toUpperCase()}${stage.slice(1)}</span>`).join('');
+  const edgeKey = `<div class="t-comm-key" aria-label="Communication line key"><span class="t-comm-item"><i data-line-color="${COMM_COLORS.ticket}"></i>Ticket</span><span class="t-comm-item"><i class="return" data-line-color="${COMM_COLORS.ticket}"></i>Sent back</span><span class="t-comm-item"><i class="message" data-line-color="${COMM_COLORS.message}"></i>Message</span></div>`;
+  const edgeDefs = [['ticket', COMM_COLORS.ticket], ['msg', COMM_COLORS.message], ['return', COMM_COLORS.ticket]].map(([id, color]) => `<marker id="ar-${id}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1.3 8.8 5 0 8.7z" data-fill="${color}"/></marker>`).join('');
+  put(canvas, `<div class="t-keys"><div class="t-stage-key" aria-label="Stage colours">${key}</div>${edgeKey}</div><svg viewBox="0 0 ${L.width} ${L.height}" id="topoSvg" width="${L.width}" height="${L.height}" role="group" aria-label="Ticket branches, agents, and hand-offs"><defs>${edgeDefs}</defs>
+    <g id="edges">${branchEdges.join('')}${edges.map(e => e.html).join('')}</g>
+   ${L.branches.map(({ ticket, top, laneX }) => {
+     const fullRequest = String(ticket.request || ticket.id);
+     const title = fullRequest.replace(/\s+https?:\/\/\S+/gi, '').replace(/\s+\d{4}-\d{2}-\d{2}\s*$/, '').trim();
+     const project = ticket.workspace || 'Unknown project';
+     const ticketNo = String(ticket.id || '');
+     const full = `${fullRequest} · ${project} · ${ticketNo}`;
+     const capacity = Math.max(8, Math.floor((L.width - laneX - 16) / 7));
+     const metaBudget = Math.max(8, Math.floor(capacity * 0.45));
+     const projectLimit = Math.max(1, Math.floor((metaBudget - ticketNo.length - 6) / 2));
+     const shortProject = project.length > projectLimit ? `${project.slice(0, Math.max(0, projectLimit - 1))}…` : project;
+     const shortTicket = ticketNo.length > projectLimit ? `${ticketNo.slice(0, Math.max(0, projectLimit - 1))}…` : ticketNo;
+     const metaLength = shortProject.length + shortTicket.length + 6;
+     const titleLimit = Math.max(1, capacity - metaLength);
+     const titlePart = title.length > titleLimit ? `${title.slice(0, Math.max(0, titleLimit - 1))}…` : title;
+     return `<text class="t-branch-title" x="${laneX}" y="${top + 17}" text-anchor="start"><title>${h(full)}</title>${h(titlePart)}<tspan class="t-branch-meta">${h(` · ${shortProject}`)}</tspan><tspan class="t-branch-number">${h(` · ${shortTicket}`)}</tspan></text>`;
+    }).join('')}
+     ${L.activeCount ? `<text class="t-group-title" x="8" y="${L.activeY + 16}">Working · ${L.activeCount}</text>` : ''}
+     <text class="t-group-title" x="8" y="${L.idleY + 16}">Idle · ${L.idleCount}</text>
+    ${L.nodes.map(n => {
+      const human = n.id === HUMAN, onTicket = n.seat || n.ticketBranchAgent, c = human ? null : condition(n), r = n.radius || L.circleR;
+      const selectedId = n.agentId || n.id;
+       const stageColor = human ? '#eef1f6' : STAGE_COLORS[n.column] || STAGE_COLORS.support;
+      const pct = human ? null : used(n), circumference = Math.round(2 * Math.PI * (r + 5) * 10) / 10;
+      const state = human ? 'Requests and answers' : n.seat ? (n.ticketBlocked || n.blocked ? 'Blocked' : n.working ? 'Working' : 'Done') : spoken(n);
+      const stateLabel = n.ticketBranchAgent && n.ticketBlocked && !state.toLowerCase().includes('blocked') ? `${state} · Blocked` : state;
+      const detail = onTicket ? `${n.workspace}, ${n.ticket}, ${n.stage}, ${stateLabel}` : `${n.job || ''}${n.job ? ', ' : ''}${stateLabel}`;
+       const fullName = human ? HUMAN_NAME : n.name;
+       const labelWidth = human ? Math.min(140, n.x * 2, (L.width - n.x) * 2) : Math.min(L.seatStep, n.x * 2, (L.width - n.x) * 2);
+       const nameFont = Math.max(12, Math.min(20, L.width * 0.0105));
+       const nameLimit = Math.max(1, Math.floor((L.phone ? labelWidth : Math.max(1, labelWidth - 16)) / (nameFont * 0.62)));
+       const shortName = fullName.length > nameLimit ? `${fullName.slice(0, Math.max(0, nameLimit - 1))}…` : fullName;
+       const statusFont = Math.max(12, Math.min(16, L.width * 0.009));
+       const statusLimit = Math.max(1, Math.floor((L.phone ? labelWidth : Math.max(1, labelWidth - 16)) / (statusFont * 0.62)));
+       const shortStateLabel = stateLabel.length > statusLimit ? `${stateLabel.slice(0, Math.max(0, statusLimit - 1))}…` : stateLabel;
+      const label = [fullName, n.job, onTicket ? n.workspace : null, onTicket ? n.ticket : null, onTicket ? n.stage : null, stateLabel, pct === null ? null : `${pct}% context`].filter(Boolean).join(', ');
+      const tip = onTicket ? `${n.request}: ${detail}` : `${detail}${pct === null ? ', context unknown' : `, ${pct}% context`}`;
+      const alert = !human && (c || n.blocked || n.ticketBlocked) ? `<path class="t-alert-mark" d="M${n.x + r - 7} ${n.y - r - 9}l10 18h-20z"/><text class="t-alert-text" x="${n.x + r - 7}" y="${n.y - r + 5}">!</text>` : '';
+      const ctxRing = pct === null ? '' : `<circle class="t-context-ring${pct >= 100 ? ' full' : pct >= 80 ? ' warn' : ''}" cx="${n.x}" cy="${n.y}" r="${r + 5}" stroke-dasharray="${(circumference * Math.min(100, pct) / 100).toFixed(1)} ${circumference}"/>`;
+      const workingRing = !human && n.working ? `<circle class="t-working-ring" cx="${n.x}" cy="${n.y}" r="${r + 11}"/>` : '';
+      const nodeCls = `t-node t-circle${human || near.has(n.id) || c || n.working ? '' : ' dim'}${selectedId === selected ? ' selected' : ''}${n.working ? ' working' : ''}${n.blocked || n.ticketBlocked ? ' blocked' : ''}${n.idle ? ' idle-agent' : ''}${human ? ' human' : ''}`;
+       const stageWord = human ? 'Ask' : onTicket
+         ? ({ route: 'Plan', plan: 'Plan', build: 'Build', test: 'Test', decide: 'Accept', accept: 'Accept' }[String(n.stage || '').toLowerCase()] || '')
+         : '';
+       return `<g class="${nodeCls} stage-${h(n.column || 'support')}" ${human ? '' : `role="button" tabindex="0" data-agent="${h(selectedId)}" data-focus="node-${h(selectedId)}"`} aria-label="${h(label || HUMAN_NAME)}"><title>${h(human ? HUMAN_NAME : `${labelOf(selectedId)} — ${tip}`)}</title>
+         ${selectedId === selected ? `<circle class="t-selection-ring" cx="${n.x}" cy="${n.y}" r="${r + 8}"/>` : ''}${ctxRing}${workingRing}<circle class="t-avatar-circle" cx="${n.x}" cy="${n.y}" r="${r}"/>
+         ${human ? '' : `<circle class="t-focus" cx="${n.x}" cy="${n.y}" r="${r + 13}"/>`}
+         <text class="t-initials" x="${n.x}" y="${n.y + 4}">${h(stageWord || initials(fullName))}</text>${alert}
+          <text class="t-circle-name" x="${n.x}" y="${n.y + r + 25}" text-anchor="middle"><title>${h(fullName)}</title>${h(shortName)}</text>
+          <text class="t-circle-status" x="${n.x}" y="${n.y + r + 42}" text-anchor="middle"><title>${h(stateLabel)}</title>${h(shortStateLabel)}</text>
+      </g>`;
+    }).join('')}</svg>`);
+  canvas.scrollTop = scrollTop;
+  canvas.scrollLeft = scrollLeft;
+}
