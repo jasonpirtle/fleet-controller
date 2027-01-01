@@ -359,6 +359,7 @@ function drawBoard(now) {
   }).join(''));
 }
 
+let topologyInitialized = false;
 function drawTopology() {
   const canvas = $('topo'), scrollTop = canvas.scrollTop, scrollLeft = canvas.scrollLeft;
   const topologyAll = filter.show === 'working' || filter.show === 'ateam'
@@ -390,13 +391,8 @@ function drawTopology() {
     const jayBranch = branch && (l.agentFrom === HUMAN || l.from === HUMAN);
     const path = jayBranch
       ? (() => {
-          const side = branch.side;
-          const edgeX = a.x + side * (a.radius + 3);
-           const trunkOffset = L.seatOffset + (L.seatsPerRow - 1) * L.seatStep + (L.seatStep - 12) / 2 + 12;
-           const trunkX = a.x + side * trunkOffset;
-           const firstY = b.y - b.radius;
-           const endX = b.x - side * (b.radius + 3);
-          return `M${edgeX} ${a.y}L${trunkX} ${a.y}L${trunkX} ${firstY}L${endX} ${firstY}L${endX} ${b.y}`;
+          const points = L.branchPaths.find(item => String(item.ticket) === String(l.ticket))?.points || [];
+          return points.length ? `M${points.map(point => `${point[0]} ${point[1]}`).join('L')}` : '';
         })()
       : circleCurve(a, b, back, L.nodes, L.width, L.height, L.labels);
     const sender = l.kind === 'ticket' && l.from === HUMAN ? l.sender : null;
@@ -417,10 +413,8 @@ function drawTopology() {
     if (!first || !jay || links.some(l => l.kind === 'ticket' && String(l.ticket) === String(ticket.id))) return [];
     const name = `${first.name || labelOf(first.id)}${first.job ? ` (${first.job})` : ''}`;
     const text = `Jay to ${name}: ${ticket.workspace || 'Unknown project'}, ${ticket.stage || 'unknown stage'}, ${ticket.id}, ${ticket.state}`;
-    const side = L.branches.find(row => row.ticket === ticket)?.side || 1;
-    const start = jay.x + side * (jay.radius + 3), trunk = jay.x + side * 64;
-    const rowY = first.y - 25, end = first.x - side * (first.radius + 3);
-    const path = `M${start} ${jay.y}L${trunk} ${jay.y}L${trunk} ${rowY}L${end} ${rowY}L${end} ${first.y}`;
+    const pathPoints = L.branchPaths.find(item => String(item.ticket) === String(ticket.id))?.points || [];
+    const path = pathPoints.length ? `M${pathPoints.map(point => `${point[0]} ${point[1]}`).join('L')}` : '';
     const to = first.agentId || first.id;
     const key = `${HUMAN}>${ids[1]}>ticket>${ticket.id}`;
     view.detailLinks.push({ key, kind: 'ticket', ticket: ticket.id, count: 1, moves: [{ id: `${ticket.id}:first`, kind: 'ticket', from: HUMAN, to, at: Date.parse(ticket.hops?.[0]?.started || '') || 0, ticket: ticket.id, request: String(ticket.request || ''), text: String(ticket.request || '') }] });
@@ -466,7 +460,8 @@ function drawTopology() {
       </g>`;
     }).join('')}</svg>`);
   canvas.scrollTop = scrollTop;
-  canvas.scrollLeft = scrollLeft;
+  canvas.scrollLeft = topologyInitialized ? scrollLeft : Math.max(0, L.centerX - canvas.clientWidth / 2);
+  topologyInitialized = true;
 }
 
 const clock = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });

@@ -569,9 +569,9 @@ kbd {
 .t-circle.stage-accept .t-avatar-circle { stroke: #f472b6; }
 .t-circle.stage-support .t-avatar-circle { stroke: #94a3b8; }
 .t-circle.human .t-avatar-circle { fill: #111722; stroke: #e2e8f0; stroke-width: 2.5; }
-.t-circle .t-initials { fill: #fff; font: 700 clamp(16px, 1.2vw, 20px) var(--mono); text-anchor: middle; pointer-events: none; }
-.t-circle-name { font-size: 14px; font-weight: 650; fill: var(--text); }
-.t-circle-status { font-size: 12px; fill: var(--text-2); }
+.t-circle .t-initials { fill: #fff; font: 700 clamp(18px, 1.5vw, 30px) var(--mono); text-anchor: middle; pointer-events: none; }
+.t-circle-name { font-size: clamp(14px, 1.1vw, 20px); font-weight: 650; fill: var(--text); }
+.t-circle-status { font-size: clamp(12px, .9vw, 16px); fill: var(--text-2); }
 .t-context-ring { fill: none; stroke: #64748b; stroke-width: 3; transform: rotate(-90deg); transform-box: fill-box; transform-origin: center; }
 .t-context-ring.warn { stroke: #f59e0b; }
 .t-context-ring.full { stroke: #ef4444; }

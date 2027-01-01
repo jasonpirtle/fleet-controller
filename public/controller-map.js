@@ -800,7 +800,7 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
     .sort((a, b) => a.firstAt - b.firstAt || String(a.ticket.id).localeCompare(String(b.ticket.id)));
 
   const viewport = Math.max(1061, Math.round(viewportWidth || minWidth || 0));
-  const circleR = Math.min(48, 34 + Math.max(0, viewport - 1100) * 14 / 820);
+  const circleR = Math.max(36, 36 + (viewport - 1100) * 24 / 1460);
   const seatStep = Math.round(circleR * 2 + 50), rowStep = Math.round(circleR * 2 + 56);
   const seatOffset = Math.round(circleR + 96), headerOffset = Math.round(circleR + 67);
   const gridWidth = 58 + 7 * seatStep + circleR + 58;
@@ -817,7 +817,7 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
   const lastRow = ticketRows.at(-1);
   const lastNodeY = lastRow ? lastRow.top + headerOffset + (lastRow.foldRows - 1) * rowStep : 0;
   const centerY = ticketRows.length ? (firstNodeY + lastNodeY) / 2 : 150;
-  const nodes = [{ id: HUMAN, name: HUMAN_NAME, state: 'you', x: centerX, y: centerY, radius: 39, human: true }];
+  const nodes = [{ id: HUMAN, name: HUMAN_NAME, state: 'you', x: centerX, y: centerY, radius: circleR, human: true }];
   const placed = new Set([HUMAN]);
   const ticketParticipants = new Set();
   const routes = new Map();
@@ -879,8 +879,8 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
   const branchPaths = branches.flatMap(branch => {
     const first = nodes.find(node => node.id === branch.ids[1]);
     if (!first) return [];
-    const side = branch.side, start = centerX + side * 42, trunk = centerX + side * (seatOffset + (seatsPerRow - 1) * seatStep + (seatStep - 12) / 2 + 12);
-    const rowY = first.y - first.radius, end = first.x - side * (first.radius + 3);
+    const side = branch.side, start = centerX + side * (circleR + 3), trunk = centerX + side * (seatOffset + (seatsPerRow - 1) * seatStep + (seatStep - 12) / 2 + 12);
+    const rowY = first.y - first.radius - 8, end = first.x - side * (first.radius + 3);
     return [{ ticket: branch.ticket.id, points: [[start, centerY], [trunk, centerY], [trunk, rowY], [end, rowY], [end, first.y]] }];
   });
   const linkPaths = (links || []).flatMap(link => {
