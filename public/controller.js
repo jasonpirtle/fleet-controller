@@ -368,7 +368,7 @@ function drawTopology() {
   put($('topo-chips'), chips('topo', [['all', 'All flows'], ['ticket', `<span class="dot" data-color="${COMM_COLORS.ticket}"></span>Tickets`], ['msg', `<span class="dot" data-color="${COMM_COLORS.message}"></span>Messages`]]) + (SAMPLE ? '<button type="button" class="chip primary" id="simulate">Simulate a hand-off</button>' : ''));
   const rawLinks = view.links.filter(l => filter.topo === 'all' || kindOf(l) === filter.topo);
   const box = canvas.getBoundingClientRect();
-  const L = circleLayout(topologyAll, view.d.tickets || [], rawLinks, { minWidth: canvas.clientWidth || box.width, minHeight: canvas.clientHeight || box.height, viewportWidth: globalThis.innerWidth || canvas.clientWidth || box.width });
+  const L = circleLayout(topologyAll, view.d.tickets || [], rawLinks, { minWidth: canvas.clientWidth || box.width, minHeight: canvas.clientHeight || box.height });
   const links = rawLinks.map(l => {
     const route = l.ticket ? L.routes.get(String(l.ticket)) : null;
     return { ...l, agentFrom: l.from, agentTo: l.to, from: route?.get(l.from) || L.alias.get(l.from) || l.from, to: route?.get(l.to) || L.alias.get(l.to) || l.to };
@@ -390,13 +390,8 @@ function drawTopology() {
     const jayBranch = branch && (l.agentFrom === HUMAN || l.from === HUMAN);
     const path = jayBranch
       ? (() => {
-          const side = branch.side;
-          const edgeX = a.x + side * (a.radius + 3);
-           const trunkOffset = L.seatOffset + (L.seatsPerRow - 1) * L.seatStep + (L.seatStep - 12) / 2 + 12;
-           const trunkX = a.x + side * trunkOffset;
-           const firstY = b.y - b.radius;
-           const endX = b.x - side * (b.radius + 3);
-          return `M${edgeX} ${a.y}L${trunkX} ${a.y}L${trunkX} ${firstY}L${endX} ${firstY}L${endX} ${b.y}`;
+          const points = L.branchPaths.find(item => String(item.ticket) === String(l.ticket))?.points || [];
+          return points.length ? `M${points.map(point => `${point[0]} ${point[1]}`).join('L')}` : '';
         })()
       : circleCurve(a, b, back, L.nodes, L.width, L.height, L.labels);
     const sender = l.kind === 'ticket' && l.from === HUMAN ? l.sender : null;
@@ -417,10 +412,8 @@ function drawTopology() {
     if (!first || !jay || links.some(l => l.kind === 'ticket' && String(l.ticket) === String(ticket.id))) return [];
     const name = `${first.name || labelOf(first.id)}${first.job ? ` (${first.job})` : ''}`;
     const text = `Jay to ${name}: ${ticket.workspace || 'Unknown project'}, ${ticket.stage || 'unknown stage'}, ${ticket.id}, ${ticket.state}`;
-    const side = L.branches.find(row => row.ticket === ticket)?.side || 1;
-    const start = jay.x + side * (jay.radius + 3), trunk = jay.x + side * 64;
-    const rowY = first.y - 25, end = first.x - side * (first.radius + 3);
-    const path = `M${start} ${jay.y}L${trunk} ${jay.y}L${trunk} ${rowY}L${end} ${rowY}L${end} ${first.y}`;
+    const points = L.branchPaths.find(item => String(item.ticket) === String(ticket.id))?.points || [];
+    const path = points.length ? `M${points.map(point => `${point[0]} ${point[1]}`).join('L')}` : '';
     const to = first.agentId || first.id;
     const key = `${HUMAN}>${ids[1]}>ticket>${ticket.id}`;
     view.detailLinks.push({ key, kind: 'ticket', ticket: ticket.id, count: 1, moves: [{ id: `${ticket.id}:first`, kind: 'ticket', from: HUMAN, to, at: Date.parse(ticket.hops?.[0]?.started || '') || 0, ticket: ticket.id, request: String(ticket.request || ''), text: String(ticket.request || '') }] });
@@ -429,7 +422,7 @@ function drawTopology() {
   const key = Object.entries(STAGE_COLORS).map(([stage, color]) => `<span class="t-key-item"><i data-color="${color}"></i>${stage[0].toUpperCase()}${stage.slice(1)}</span>`).join('');
   const edgeKey = `<div class="t-comm-key" aria-label="Communication line key"><span class="t-comm-item"><i data-line-color="${COMM_COLORS.ticket}"></i>Ticket</span><span class="t-comm-item"><i class="return" data-line-color="${COMM_COLORS.ticket}"></i>Sent back</span><span class="t-comm-item"><i class="message" data-line-color="${COMM_COLORS.message}"></i>Message</span></div>`;
   const edgeDefs = [['ticket', COMM_COLORS.ticket], ['msg', COMM_COLORS.message], ['return', COMM_COLORS.ticket]].map(([id, color]) => `<marker id="ar-${id}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1.3 8.8 5 0 8.7z" data-fill="${color}"/></marker>`).join('');
-  put(canvas, `<div class="t-stage-key" aria-label="Stage colours">${key}</div>${edgeKey}<svg viewBox="0 0 ${L.width} ${L.height}" id="topoSvg" width="${L.width}" height="${L.height}" role="group" aria-label="Ticket branches, agents, and hand-offs"><defs>${edgeDefs}</defs>
+  put(canvas, `<div class="t-keys"><div class="t-stage-key" aria-label="Stage colours">${key}</div>${edgeKey}</div><svg viewBox="0 0 ${L.width} ${L.height}" id="topoSvg" width="${L.width}" height="${L.height}" role="group" aria-label="Ticket branches, agents, and hand-offs"><defs>${edgeDefs}</defs>
     <g id="edges">${branchEdges.join('')}${edges.map(e => e.html).join('')}</g>
     ${L.branches.map(({ ticket, top, labelCenterX }) => {
       const fullRequest = String(ticket.request || ticket.id);
@@ -439,8 +432,8 @@ function drawTopology() {
       const ticketNo = String(ticket.id || '');
       return `<text class="t-branch-title" x="${labelCenterX}" y="${top + 14}" text-anchor="middle"><title>${h(fullRequest)}</title>${h(shown)}</text><text class="t-branch-number" x="${labelCenterX}" y="${top + 30}" text-anchor="middle"><title>${h(ticketNo)}</title>${h(ticketNo.length > 24 ? `${ticketNo.slice(0, 21)}…` : ticketNo)}</text><text class="t-branch-meta" x="${labelCenterX}" y="${top + 46}" text-anchor="middle"><title>${h(`${project} · ${stage}`)}</title>${h(`${project.length > 34 ? `${project.slice(0, 33)}…` : project} · ${stage}`)}</text>`;
     }).join('')}
-    ${L.activeCount ? `<text class="t-group-title" x="28" y="${L.activeY - 42}">Working / in conversation</text>` : ''}
-    <text class="t-group-title" x="28" y="${L.idleY - 42}">Idle · ${L.idleCount}</text>
+    ${L.activeCount ? `<text class="t-group-title" x="8" y="${L.activeY + 18}">Working / in conversation</text>` : ''}
+    <text class="t-group-title" x="8" y="${L.idleY + 18}">Idle · ${L.idleCount}</text>
     ${L.nodes.map(n => {
       const human = n.id === HUMAN, onTicket = n.seat || n.ticketBranchAgent, c = human ? null : condition(n), r = n.radius || L.circleR;
       const selectedId = n.agentId || n.id;

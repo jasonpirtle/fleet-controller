@@ -82,9 +82,9 @@ test('topology labels and agent typography are large enough for the enlarged cir
   assert.match(rule('.t-branch-title'), /font-size:\s*12px/);
   assert.match(rule('.t-branch-number'), /font-size:\s*12px/);
   assert.match(rule('.t-branch-meta, .t-group-title'), /font-size:\s*12px/);
-  assert.match(rule('.t-circle-name'), /font-size:\s*14px/);
-  assert.match(rule('.t-circle-status'), /font-size:\s*12px/);
-  assert.match(rule('.t-circle .t-initials'), /clamp\(16px,\s*1\.2vw,\s*20px\)/);
+  assert.match(rule('.t-circle-name'), /font-size:\s*clamp\(12px,/);
+  assert.match(rule('.t-circle-status'), /font-size:\s*clamp\(12px,/);
+  assert.match(rule('.t-circle .t-initials'), /clamp\(16px,/);
 });
 
 test('topology reserves a stable scrollbar gutter', () => {

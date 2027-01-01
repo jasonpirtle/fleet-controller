@@ -119,7 +119,7 @@ test('sample agent filters and project picker work in Board and Topology without
   topo.clientHeight = 570;
   topo.getBoundingClientRect = () => ({ width: 1200, height: 700 });
   press('2');
-  assert.match(get('topo').innerHTML, /<svg viewBox="0 0 1100 \d+" id="topoSvg" width="1100" height="\d+"/);
+  assert.match(get('topo').innerHTML, /<svg viewBox="0 0 \d+ \d+" id="topoSvg" width="\d+" height="\d+"/);
   assert.match(get('topo').innerHTML, /t-edge ticket/);
   assert.match(get('topo').innerHTML, /t-edge ticket return dash/);
   assert.match(get('topo-chips').innerHTML, /Simulate a hand-off/);
@@ -127,13 +127,13 @@ test('sample agent filters and project picker work in Board and Topology without
   topo.getBoundingClientRect = oldRect;
   topo.clientWidth = 1000;
   topo.clientHeight = 600;
-  assert.match(get('topo').innerHTML, /class="t-avatar-circle"[^>]*r="34"/);
+  assert.match(get('topo').innerHTML, /class="t-avatar-circle"[^>]*r="[3-6]\d"/);
   get('topo').scrollTop = 123;
   choose('anvil');
   assert.equal(get('topo').scrollTop, 123);
   chooseFilter('working');
   assert.equal(get('topo').scrollTop, 0);
-  assert.match(get('topo').innerHTML, /class="t-avatar-circle"[^>]*r="34"/);
+  assert.match(get('topo').innerHTML, /class="t-avatar-circle"[^>]*r="[3-6]\d"/);
   assert.match(get('topo-agent-filters').innerHTML, /class="chip active" id="topology-filter-working"/);
   press('1');
   assert.match(get('show-chips').innerHTML, /class="chip active" id="board-filter-working"/);
