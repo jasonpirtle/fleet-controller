@@ -368,6 +368,9 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.match(get('topo').innerHTML, /data-fill="#38bdf8"/);
   assert.match(get('topo').innerHTML, /data-fill="#a78bfa"/);
   assert.match(get('topo').innerHTML, /t-branch-number[^]*tkt_seat_app/);
+  assert.doesNotMatch(get('topo').innerHTML, /<text class="t-branch-number"/, 'ticket metadata shares one heading line');
+  assert.match(topologyNode(appSeat), /class="t-initials"[^>]*>Build<\/text>/, 'ticket circles show their stage word');
+  assert.match(get('topo').innerHTML, /class="t-initials"[^>]*>Ask<\/text>/, 'Jay circle says Ask');
   assert.ok(get('topo').innerHTML.indexOf('t-comm-key') < get('topo').innerHTML.indexOf('<svg'), 'line key occupies its own row outside the map drawing');
   const flowHtml = get('topo').innerHTML;
   assert.ok(flowHtml.includes('seat:flow:tkt_flow_live'));

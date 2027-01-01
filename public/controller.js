@@ -429,20 +429,28 @@ function drawTopology() {
   const edgeDefs = [['ticket', COMM_COLORS.ticket], ['msg', COMM_COLORS.message], ['return', COMM_COLORS.ticket]].map(([id, color]) => `<marker id="ar-${id}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1.3 8.8 5 0 8.7z" data-fill="${color}"/></marker>`).join('');
   put(canvas, `<div class="t-keys"><div class="t-stage-key" aria-label="Stage colours">${key}</div>${edgeKey}</div><svg viewBox="0 0 ${L.width} ${L.height}" id="topoSvg" width="${L.width}" height="${L.height}" role="group" aria-label="Ticket branches, agents, and hand-offs"><defs>${edgeDefs}</defs>
     <g id="edges">${branchEdges.join('')}${edges.map(e => e.html).join('')}</g>
-    ${L.branches.map(({ ticket, top, labelCenterX }) => {
-      const fullRequest = String(ticket.request || ticket.id);
-      const title = fullRequest.replace(/\s+https?:\/\/\S+/gi, '').replace(/\s+\d{4}-\d{2}-\d{2}\s*$/, '').trim();
-      const project = ticket.workspace || 'Unknown project', stage = ticket.stage || 'unknown stage';
-      const shown = title.length > 44 ? `${title.slice(0, 43)}…` : title;
-      const ticketNo = String(ticket.id || '');
-      return `<text class="t-branch-title" x="${labelCenterX}" y="${top + 14}" text-anchor="middle"><title>${h(fullRequest)}</title>${h(shown)}</text><text class="t-branch-number" x="${labelCenterX}" y="${top + 30}" text-anchor="middle"><title>${h(ticketNo)}</title>${h(ticketNo.length > 24 ? `${ticketNo.slice(0, 21)}…` : ticketNo)}</text><text class="t-branch-meta" x="${labelCenterX}" y="${top + 46}" text-anchor="middle"><title>${h(`${project} · ${stage}`)}</title>${h(`${project.length > 34 ? `${project.slice(0, 33)}…` : project} · ${stage}`)}</text>`;
+   ${L.branches.map(({ ticket, top, laneX }) => {
+     const fullRequest = String(ticket.request || ticket.id);
+     const title = fullRequest.replace(/\s+https?:\/\/\S+/gi, '').replace(/\s+\d{4}-\d{2}-\d{2}\s*$/, '').trim();
+     const project = ticket.workspace || 'Unknown project';
+     const ticketNo = String(ticket.id || '');
+     const full = `${fullRequest} · ${project} · ${ticketNo}`;
+     const capacity = Math.max(8, Math.floor((L.width - laneX - 16) / 7));
+     const metaBudget = Math.max(8, Math.floor(capacity * 0.45));
+     const projectLimit = Math.max(1, Math.floor((metaBudget - ticketNo.length - 6) / 2));
+     const shortProject = project.length > projectLimit ? `${project.slice(0, Math.max(0, projectLimit - 1))}…` : project;
+     const shortTicket = ticketNo.length > projectLimit ? `${ticketNo.slice(0, Math.max(0, projectLimit - 1))}…` : ticketNo;
+     const metaLength = shortProject.length + shortTicket.length + 6;
+     const titleLimit = Math.max(1, capacity - metaLength);
+     const titlePart = title.length > titleLimit ? `${title.slice(0, Math.max(0, titleLimit - 1))}…` : title;
+     return `<text class="t-branch-title" x="${laneX}" y="${top + 17}" text-anchor="start"><title>${h(full)}</title>${h(titlePart)}<tspan class="t-branch-meta">${h(` · ${shortProject}`)}</tspan><tspan class="t-branch-number">${h(` · ${shortTicket}`)}</tspan></text>`;
     }).join('')}
     ${L.activeCount ? `<text class="t-group-title" x="8" y="${L.activeY + 18}">Working / in conversation</text>` : ''}
     <text class="t-group-title" x="8" y="${L.idleY + 18}">Idle · ${L.idleCount}</text>
     ${L.nodes.map(n => {
       const human = n.id === HUMAN, onTicket = n.seat || n.ticketBranchAgent, c = human ? null : condition(n), r = n.radius || L.circleR;
       const selectedId = n.agentId || n.id;
-      const stageColor = human ? '#eef1f6' : STAGE_COLORS[n.column] || STAGE_COLORS.support;
+       const stageColor = human ? '#eef1f6' : STAGE_COLORS[n.column] || STAGE_COLORS.support;
       const pct = human ? null : used(n), circumference = Math.round(2 * Math.PI * (r + 5) * 10) / 10;
       const state = human ? 'Requests and answers' : n.seat ? (n.ticketBlocked || n.blocked ? 'Blocked' : n.working ? 'Working' : 'Done') : spoken(n);
       const stateLabel = n.ticketBranchAgent && n.ticketBlocked && !state.toLowerCase().includes('blocked') ? `${state} · Blocked` : state;
@@ -450,10 +458,10 @@ function drawTopology() {
        const fullName = human ? HUMAN_NAME : n.name;
        const labelWidth = human ? Math.min(140, n.x * 2, (L.width - n.x) * 2) : Math.min(L.seatStep, n.x * 2, (L.width - n.x) * 2);
        const nameFont = Math.max(12, Math.min(20, L.width * 0.0105));
-       const nameLimit = Math.max(1, Math.floor(labelWidth / (nameFont * 0.62)));
+       const nameLimit = Math.max(1, Math.floor((L.phone ? labelWidth : Math.max(1, labelWidth - 16)) / (nameFont * 0.62)));
        const shortName = fullName.length > nameLimit ? `${fullName.slice(0, Math.max(0, nameLimit - 1))}…` : fullName;
        const statusFont = Math.max(12, Math.min(16, L.width * 0.009));
-       const statusLimit = Math.max(1, Math.floor(labelWidth / (statusFont * 0.62)));
+       const statusLimit = Math.max(1, Math.floor((L.phone ? labelWidth : Math.max(1, labelWidth - 16)) / (statusFont * 0.62)));
        const shortStateLabel = stateLabel.length > statusLimit ? `${stateLabel.slice(0, Math.max(0, statusLimit - 1))}…` : stateLabel;
       const label = [fullName, n.job, onTicket ? n.workspace : null, onTicket ? n.ticket : null, onTicket ? n.stage : null, stateLabel, pct === null ? null : `${pct}% context`].filter(Boolean).join(', ');
       const tip = onTicket ? `${n.request}: ${detail}` : `${detail}${pct === null ? ', context unknown' : `, ${pct}% context`}`;
@@ -461,10 +469,13 @@ function drawTopology() {
       const ctxRing = pct === null ? '' : `<circle class="t-context-ring${pct >= 100 ? ' full' : pct >= 80 ? ' warn' : ''}" cx="${n.x}" cy="${n.y}" r="${r + 5}" stroke-dasharray="${(circumference * Math.min(100, pct) / 100).toFixed(1)} ${circumference}"/>`;
       const workingRing = !human && n.working ? `<circle class="t-working-ring" cx="${n.x}" cy="${n.y}" r="${r + 11}"/>` : '';
       const nodeCls = `t-node t-circle${human || near.has(n.id) || c || n.working ? '' : ' dim'}${selectedId === selected ? ' selected' : ''}${n.working ? ' working' : ''}${n.blocked || n.ticketBlocked ? ' blocked' : ''}${n.idle ? ' idle-agent' : ''}${human ? ' human' : ''}`;
-      return `<g class="${nodeCls} stage-${h(n.column || 'support')}" ${human ? '' : `role="button" tabindex="0" data-agent="${h(selectedId)}" data-focus="node-${h(selectedId)}"`} aria-label="${h(label || HUMAN_NAME)}"><title>${h(human ? HUMAN_NAME : `${labelOf(selectedId)} — ${tip}`)}</title>
-        ${selectedId === selected ? `<circle class="t-selection-ring" cx="${n.x}" cy="${n.y}" r="${r + 8}"/>` : ''}${ctxRing}${workingRing}<circle class="t-avatar-circle" cx="${n.x}" cy="${n.y}" r="${r}"/>
-        ${human ? '' : `<circle class="t-focus" cx="${n.x}" cy="${n.y}" r="${r + 13}"/>`}
-        <text class="t-initials" x="${n.x}" y="${n.y + 4}">${h(initials(fullName))}</text>${alert}
+       const stageWord = human ? 'Ask' : onTicket
+         ? ({ route: 'Plan', plan: 'Plan', build: 'Build', test: 'Test', decide: 'Accept', accept: 'Accept' }[String(n.stage || '').toLowerCase()] || '')
+         : '';
+       return `<g class="${nodeCls} stage-${h(n.column || 'support')}" ${human ? '' : `role="button" tabindex="0" data-agent="${h(selectedId)}" data-focus="node-${h(selectedId)}"`} aria-label="${h(label || HUMAN_NAME)}"><title>${h(human ? HUMAN_NAME : `${labelOf(selectedId)} — ${tip}`)}</title>
+         ${selectedId === selected ? `<circle class="t-selection-ring" cx="${n.x}" cy="${n.y}" r="${r + 8}"/>` : ''}${ctxRing}${workingRing}<circle class="t-avatar-circle" cx="${n.x}" cy="${n.y}" r="${r}"/>
+         ${human ? '' : `<circle class="t-focus" cx="${n.x}" cy="${n.y}" r="${r + 13}"/>`}
+         <text class="t-initials" x="${n.x}" y="${n.y + 4}">${h(stageWord || initials(fullName))}</text>${alert}
           <text class="t-circle-name" x="${n.x}" y="${n.y + r + 25}" text-anchor="middle"><title>${h(fullName)}</title>${h(shortName)}</text>
           <text class="t-circle-status" x="${n.x}" y="${n.y + r + 42}" text-anchor="middle"><title>${h(stateLabel)}</title>${h(shortStateLabel)}</text>
       </g>`;

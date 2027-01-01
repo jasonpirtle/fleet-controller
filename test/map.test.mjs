@@ -277,7 +277,7 @@ test('circle topology handles zero, one, two, and six stable ticket branches plu
     const links = tickets.map(t => ({ kind: 'message', from: 'pm', to: 'fe' }));
     const L = circleLayout([...mkSeats(tickets), ...idle], tickets, links, { minWidth: 1060 });
     assert.equal(L.branches.length, count);
-    assert.ok(L.labels.some(box => box.kind === 'ticket-number' && box.ticket === 'tkt_circle_0'));
+    assert.ok(L.labels.some(box => box.kind === 'ticket-title' && box.ticket === 'tkt_circle_0'));
     assert.ok(L.width <= 1440, `${count} ticket branches fit desktop width`);
     assert.equal(L.nodes.find(n => n.id === HUMAN).x, L.centerX, 'Jay is horizontally centred');
     assert.equal(L.nodes.filter(n => n.seat).every(n => n.radius === L.circleR), true);

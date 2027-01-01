@@ -781,7 +781,7 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
         ...station, id, agentId: seat ? station.agentId : station.id,
         ticketBranchAgent: !seat, ticketBlocked: ticket.state === 'blocked' && hops.at(-1)?.agent === agent,
         ticket: String(ticket.id), workspace: ticket.workspace || 'Unknown project',
-        stage: stage || station.stage || ticket.stage || '', request: firstLine(ticket.request),
+        stage: stage || rowNodes.get(id)?.stage || '', request: firstLine(ticket.request),
       });
       if (!seat) participants.add(station.id);
       if (!ids.includes(id)) ids.push(id);
@@ -813,7 +813,7 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
   const placeTickets = rows => {
     for (const row of rows) {
       const folds = Math.max(1, Math.ceil(row.seatCount / seatsPerRow));
-      const rowTop = cursorY, firstCenterY = rowTop + 48 + 14 + circleR;
+      const rowTop = cursorY, firstCenterY = rowTop + 24 + 36 + circleR;
       const slots = [], firstIds = row.ids.slice(1);
       firstIds.forEach((id, j) => {
         const station = row.rowNodes.get(id) || byId.get(id);
@@ -835,7 +835,7 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
       };
       branches.push(branch); titleRows.push(branch);
       const foldHeight = (folds - 1) * foldStep;
-      cursorY += 48 + 14 + diameter + 74 + foldHeight + rowGap;
+      cursorY += 24 + 36 + diameter + 58 + foldHeight + rowGap;
     }
   };
   placeTickets(activeRows);
@@ -912,8 +912,6 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
   const idleY = idleStart, activeY = workingStart;
   for (const branch of branches) {
     labels.push({ kind: 'ticket-title', x: branch.laneX, y: branch.top, width: width - branch.laneX, height: 16, ticket: branch.ticket.id });
-    labels.push({ kind: 'ticket-number', x: branch.laneX, y: branch.top + 16, width: width - branch.laneX, height: 16, ticket: branch.ticket.id });
-    labels.push({ kind: 'ticket-project-stage', x: branch.laneX, y: branch.top + 32, width: width - branch.laneX, height: 16, ticket: branch.ticket.id });
   }
   if (activeNamed.length) labels.push({ kind: 'group-title', x: 8, y: activeY, width: Math.max(1, width - 16), height: 24, group: 'working' });
   if (idle.length) labels.push({ kind: 'group-title', x: 8, y: idleY, width: Math.max(1, width - 16), height: 24, group: 'idle' });
