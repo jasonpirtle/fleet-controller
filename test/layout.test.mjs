@@ -104,6 +104,12 @@ test('ticket-seat actions and inspector grids shrink without repeating disabled 
   assert.doesNotMatch(controller, /<span class="action-disabled-reason">Unavailable for ticket seats<\/span>/);
 });
 
+test('inspector feed is shrinkable and wraps long seat content and links', () => {
+  assert.match(rule('.insp-feed'), /grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(rule('.insp-feed'), /min-width:\s*0/);
+  assert.match(css, /\.insp-feed a,\s*\.insp-feed p,\s*\.insp-feed \.mono,[\s\S]*?overflow-wrap:\s*anywhere/);
+});
+
 test('communication lines have keyboard targets, a 14px hit area, and line colors independent of stage colors', () => {
   assert.match(controller, /class="t-handoff" role="button" tabindex="0" data-handoff=/);
   assert.match(css, /\.t-edge-hit\s*\{[^}]*stroke-width:\s*14px/);

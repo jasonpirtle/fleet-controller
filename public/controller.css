@@ -731,12 +731,19 @@ kbd {
 /* Evidence feed */
 .insp-feed {
   min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   padding: 14px 18px;
   overflow-y: auto;
   display: grid;
   gap: 10px;
   align-content: start;
 }
+.insp-feed > * { min-width: 0; max-width: 100%; }
+.insp-feed a, .insp-feed p, .insp-feed .mono, .insp-feed .ev-text,
+.insp-feed .trace-txt, .insp-feed .insp-now, .insp-feed .insp-meta-row {
+  overflow-wrap: anywhere;
+}
+.insp-feed .trace-txt { overflow: visible; text-overflow: clip; white-space: normal; }
 .section-kicker {
   font-size: 11px;
   font-weight: 600;

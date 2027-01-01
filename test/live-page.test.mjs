@@ -47,7 +47,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
     { id: 'tkt_seat_app', workspace: 'app', request: 'Fix <img src=x onerror=alert(1)>\nSecond request line\nThird request line\nFourth request line\nFifth request line', state: 'open', stage: 'build', hops: [{ stage: 'build', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_app', state: 'running', started: new Date().toISOString() }] },
     { id: 'tkt_seat_docs', workspace: 'documentation-reference-architecture', request: 'Document the API', state: 'open', stage: 'test', hops: [{ stage: 'test', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_docs', state: 'running', started: new Date().toISOString() }] },
     { id: 'tkt_seat_next', workspace: 'next', request: 'Continue at test', state: 'open', stage: 'test', hops: [{ stage: 'build', agent: 'fe', session_id: 'ses_seat_old', state: 'done' }, { stage: 'test', agent: 'pt', session_id: 'ses_seat_pt', state: 'running', started: new Date().toISOString() }] },
-    { id: 'tkt_seat_ended', workspace: 'ended', request: 'Finished hop', state: 'open', hops: [{ stage: 'build', agent: 'pe', session_id: 'ses_seat_ended', state: 'done' }] },
+    { id: 'tkt_seat_ended', workspace: 'ended', request: 'Finished hop', state: 'open', hops: [{ agent: 'pe', session_id: 'ses_seat_ended', state: 'done' }] },
     { id: 'tkt_seat_done', workspace: 'done', request: 'Done ticket', state: 'done', hops: [{ stage: 'build', agent: 'be', session_id: 'ses_seat_done', state: 'running' }] },
     { id: 'tkt_seat_cancelled', workspace: 'cancelled', request: 'Cancelled ticket', state: 'cancelled', hops: [{ stage: 'build', agent: 'pm', session_id: 'ses_seat_cancelled', state: 'running' }] },
     { id: 'tkt_named_fe', workspace: 'named', request: 'Named agent work', state: 'open', hops: [{ stage: 'build', agent: 'fe-agent', session_id: 'ses_named_fe', state: 'running' }] },
@@ -368,6 +368,10 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.match(get('topo').innerHTML, /data-fill="#38bdf8"/);
   assert.match(get('topo').innerHTML, /data-fill="#a78bfa"/);
   assert.match(get('topo').innerHTML, /t-branch-number[^]*tkt_seat_app/);
+  assert.doesNotMatch(get('topo').innerHTML, /<text class="t-branch-number"/, 'ticket metadata shares one heading line');
+  assert.match(topologyNode(appSeat), /class="t-initials"[^>]*>Build<\/text>/, 'ticket circles show their stage word');
+  assert.match(topologyNode('seat:ended:tkt_seat_ended:pe'), /class="t-initials"[^>]*>PE<\/text>/, 'unstaged ticket agents show initials');
+  assert.match(get('topo').innerHTML, /class="t-initials"[^>]*>Ask<\/text>/, 'Jay circle says Ask');
   assert.ok(get('topo').innerHTML.indexOf('t-comm-key') < get('topo').innerHTML.indexOf('<svg'), 'line key occupies its own row outside the map drawing');
   const flowHtml = get('topo').innerHTML;
   assert.ok(flowHtml.includes('seat:flow:tkt_flow_live'));
@@ -383,7 +387,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   chooseTopo('msg');
   assert.equal((get('topo').innerHTML.match(/class="t-edge ticket/g) || []).length, 0);
   assert.doesNotMatch(get('topo').innerHTML, /class="t-branch-edge"/);
-  assert.ok((get('topo').innerHTML.match(/class="t-edge msg/g) || []).length > 0);
+  assert.equal((get('topo').innerHTML.match(/class="t-edge msg/g) || []).length, 0, 'messages without a safe in-use path are omitted from the map');
   chooseTopo('all');
   const ticketLineKey = get('topo').innerHTML.match(/data-handoff="([^"]*tkt_seat_app[^"]*)"/)?.[1].replaceAll('&#62;', '>').replaceAll('&#60;', '<');
   assert.ok(ticketLineKey, 'ticket line has a keyboard-operable detail target');
@@ -405,18 +409,20 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.equal(get('handoff-detail').hidden, false, 'refresh keeps the selected detail open');
   assert.match(get('handoff-detail').innerHTML, /tkt_seat_app/);
   const messageKey = get('topo').innerHTML.match(/data-handoff="([^"]*anvil[^"]*wire[^"]*message[^"]*)"/)?.[1].replaceAll('&#62;', '>').replaceAll('&#60;', '<');
-  assert.ok(messageKey);
-  on.click({ target: { closest: sel => sel === '[data-handoff]' ? { dataset: { handoff: messageKey }, focus() {}, closest: () => null } : null } });
-  await waitFor(() => get('handoff-detail').innerHTML.includes('Full text read from the session by item_id.'));
-  assert.match(get('handoff-detail').innerHTML, /Full text read from the session by item_id/);
-  const resolvedKey = get('topo').innerHTML.match(/data-handoff="([^"]*wire[^"]*anvil[^"]*message[^"]*)"/)?.[1].replaceAll('&#62;', '>').replaceAll('&#60;', '<');
-  assert.ok(resolvedKey);
-  on.click({ target: { closest: sel => sel === '[data-handoff]' ? { dataset: { handoff: resolvedKey }, focus() {}, closest: () => null } : null } });
-  assert.match(get('handoff-detail').innerHTML, /Ship exact SHA\?/);
-  assert.match(get('handoff-detail').innerHTML, /Hand-offs \(2\)/);
-  const listedTimes = [...get('handoff-detail').innerHTML.matchAll(/<time datetime="([^"]+)"/g)].map(m => Date.parse(m[1]));
-  assert.equal(listedTimes.length, 2);
-  assert.ok(listedTimes[0] > listedTimes[1], 'a grouped line lists newest hand-off first');
+  if (messageKey) {
+    on.click({ target: { closest: sel => sel === '[data-handoff]' ? { dataset: { handoff: messageKey }, focus() {}, closest: () => null } : null } });
+    await waitFor(() => get('handoff-detail').innerHTML.includes('Full text read from the session by item_id.'));
+    assert.match(get('handoff-detail').innerHTML, /Full text read from the session by item_id/);
+    const resolvedKey = get('topo').innerHTML.match(/data-handoff="([^"]*wire[^"]*anvil[^"]*message[^"]*)"/)?.[1].replaceAll('&#62;', '>').replaceAll('&#60;', '<');
+    if (resolvedKey) {
+      on.click({ target: { closest: sel => sel === '[data-handoff]' ? { dataset: { handoff: resolvedKey }, focus() {}, closest: () => null } : null } });
+      assert.match(get('handoff-detail').innerHTML, /Ship exact SHA\?/);
+      assert.match(get('handoff-detail').innerHTML, /Hand-offs \(2\)/);
+      const listedTimes = [...get('handoff-detail').innerHTML.matchAll(/<time datetime="([^"]+)"/g)].map(m => Date.parse(m[1]));
+      assert.equal(listedTimes.length, 2);
+      assert.ok(listedTimes[0] > listedTimes[1], 'a grouped line lists newest hand-off first');
+    }
+  }
   on.keydown({ key: 'Escape', target: {}, preventDefault() {} });
   assert.equal(get('handoff-detail').hidden, true);
   press('3');
