@@ -117,6 +117,41 @@ test('topology reserves a stable scrollbar gutter', () => {
   assert.match(rule('.topo-canvas'), /scrollbar-gutter:\s*stable/);
 });
 
+test('every drawn topology-prefixed class has a CSS rule or an explicit no-style exemption', () => {
+  const noStyle = new Set([
+    't-clip-', 't-edge-hit', 't-focus', 't-handoff', 't-node', 't-pool-card',
+    't-station', 't-stop-mark', 't-topology', 'topo-has-hover', 't-alert-group',
+    't-col-group', 't-stage-bar', 'topo-constellation', 't-branch-handoff',
+  ]);
+  const classes = new Set();
+  for (const [, attr] of controller.matchAll(/\bclass=["']([^"']*)["']/g)) {
+    const literal = attr.replace(/\$\{[^}]*\}/g, ' ').replace(/\$.*$/g, ' ');
+    for (const name of literal.split(/\s+/)) {
+      if (/^(?:t-|tt-|thc-|pipe-|topo-)/.test(name)) classes.add(name);
+    }
+  }
+  const missing = [...classes].filter(name => !noStyle.has(name)
+    && !new RegExp(`\\.${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(css));
+  assert.deepEqual(missing, [], `missing CSS rules for drawn classes: ${missing.join(', ')}`);
+});
+
+test('Constellation typography and ticket strip sizing stay scoped to that view', () => {
+  assert.match(css, /#topoSvg\.topo-constellation \.t-col-head\s*\{[^}]*font-size:\s*14px/);
+  assert.match(css, /#topoSvg\.topo-constellation \.t-col-band\s*\{[^}]*fill:\s*rgba\(255,255,255,\.018\)/);
+  assert.match(css, /#topo-tickets\.topo-ticket-strip\s*\{[^}]*flex-wrap:\s*nowrap[^}]*overflow-x:\s*auto/);
+  assert.match(css, /#topoSvg\.topo-constellation \.t-edge-badge/);
+  assert.match(css, /#topoSvg\.topo-constellation \.t-pool-rule/);
+  assert.match(css, /body:has\(#topoSvg\.topo-constellation\) \.topo-hovercard\s*\{[^}]*380px/);
+  assert.match(css, /body:has\(#topoSvg\.topo-constellation\) \.thc-title\s*\{[^}]*16px/);
+  assert.match(css, /body:has\(#topoSvg\.topo-constellation\) \.thc-alert,[\s\S]*?font-size:\s*14px/);
+  assert.match(css, /\.topo-hovercard\s*\{[^}]*width:\s*min\(320px/);
+  assert.match(css, /\.thc-title\s*\{[^}]*font-size:\s*13px/);
+});
+
+test('resize redraw waits for the next layout frame in every view', () => {
+  assert.match(controller, /addEventListener\('resize',[\s\S]*?requestAnimationFrame\(\(\) => \{[\s\S]*?if \(view\) \{ draw\(\); assistant\.render\(\); \}/);
+});
+
 test('topology movement stops for reduced-motion preferences', () => {
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.t-edge\.dash\s*\{\s*animation:\s*none/);
 });

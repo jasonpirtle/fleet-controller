@@ -1815,6 +1815,54 @@ details.chat-tool.st-running .chat-tstat { color: #fcd34d; }
 .topo-lens .chip { border-color: transparent; background: transparent; padding: 3px 8px; border-radius: 6px; }
 .topo-lens .chip.active { background: var(--surface-active); border-color: var(--border-strong); color: var(--text); }
 .topo-legend-btn { font-weight: 600; }
+/* Constellation-only styles restored from the approved topology prototype. */
+#topo-tickets.topo-ticket-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 12px;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-inline: contain;
+}
+#topo-tickets.topo-ticket-strip::-webkit-scrollbar { display: none; }
+#topo-tickets .tt-kicker { flex: 0 0 auto; margin-inline-end: 2px; color: var(--text-3); font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+#topo-tickets .tt-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  padding: 2.5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .12s, border-color .12s, color .12s;
+}
+#topo-tickets .tt-pill:hover { background: var(--surface-hover); border-color: var(--border-strong); color: var(--text); }
+#topo-tickets .tt-pill.active { background: var(--surface-active); border-color: var(--accent); color: var(--text); }
+#topo-tickets .tt-pill.warn { border-color: rgba(245,158,11,.35); }
+#topo-tickets .tt-pill.warn.active { border-color: var(--warn); }
+#topo-tickets .tt-ws { font-weight: 500; }
+#topo-tickets .tt-id { font-size: 12px; color: var(--text-3); }
+#topoSvg.topo-constellation .t-col-band { fill: rgba(255,255,255,.018); stroke: rgba(255,255,255,.055); stroke-width: 1; }
+#topoSvg.topo-constellation .t-col-head { font-size: 14px; font-weight: 700; letter-spacing: .02em; fill: var(--text-2); }
+#topoSvg.topo-constellation .t-pool-rule { stroke: var(--border); stroke-width: 1; }
+#topoSvg.topo-constellation .t-ctx-fill { pointer-events: none; }
+#topoSvg.topo-constellation .t-edge.rest { opacity: .64; }
+#topoSvg.topo-constellation .t-edge-badge rect { fill: #131823; stroke: rgba(255,255,255,.22); stroke-width: 1; }
+#topoSvg.topo-constellation .t-edge-badge.warn rect { fill: #2b1d07; stroke: #f59e0b; }
+#topoSvg.topo-constellation .t-edge-badge.crit rect { fill: #2e1114; stroke: #ef4444; }
+#topoSvg.topo-constellation .t-edge-badge.return rect { fill: #0e2230; stroke: #38bdf8; }
+#topoSvg.topo-constellation .t-edge-badge.dim { opacity: .2; }
+body:has(#topoSvg.topo-constellation) #topo.panning { cursor: grabbing; user-select: none; }
 /* Station Cards */
 .t-node { cursor: pointer; transition: opacity 0.16s; }
 #topoSvg.topo-constellation .t-node.human, #topoSvg.topo-constellation .t-node.origin { cursor: default; }
@@ -1972,6 +2020,15 @@ details.chat-tool.st-running .chat-tstat { color: #fcd34d; }
 .thc-stats { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 11px; color: var(--text-2); font-family: var(--mono); }
 .thc-stats .warn { color: #fbbf24; }
 .thc-foot { font-size: 10.5px; color: var(--text-3); border-top: 1px solid var(--border); padding-top: 6px; }
+body:has(#topoSvg.topo-constellation) .topo-hovercard { width: min(380px, calc(100vw - 24px)); font-size: 14px; }
+body:has(#topoSvg.topo-constellation) .thc-title { font-size: 16px; }
+body:has(#topoSvg.topo-constellation) .thc-sub,
+body:has(#topoSvg.topo-constellation) .thc-now,
+body:has(#topoSvg.topo-constellation) .thc-stats,
+body:has(#topoSvg.topo-constellation) .thc-foot { font-size: 13.5px; }
+body:has(#topoSvg.topo-constellation) .thc-alert,
+body:has(#topoSvg.topo-constellation) .thc-ticket p,
+body:has(#topoSvg.topo-constellation) .thc-msg { font-size: 14px; }
 
 /* Pipelines Lens */
 .pipe-view { width: 100%; max-width: 1060px; padding: 14px 16px 24px; display: grid; gap: 16px; align-content: start; }
