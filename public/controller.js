@@ -2,7 +2,7 @@ import { SOURCES, connectionText, h, load } from './controller-api.js';
 import * as A from './controller-actions.js';
 import { createAssistant, renderInspectorMessages } from './controller-assistant.js';
 import { ask } from './controller-dialog.js';
-import { COLUMNS, COMM_COLORS, HEALTH, HUMAN, HUMAN_NAME, SIZE, STAGE_COLORS, active, ago, circleCurve, circleLayout, compact, fixHint, incidents, lines, moves, needs, parseInboxItem, stations, until } from './controller-map.js';
+import { COLUMNS, COMM_COLORS, HEALTH, HUMAN, HUMAN_NAME, SIZE, STAGE_COLORS, active, ago, circleLayout, compact, fixHint, incidents, lines, moves, needs, parseInboxItem, stations, until } from './controller-map.js';
 
 const $ = id => document.getElementById(id);
 let SAMPLE = new URLSearchParams(location.search).has('sample');
@@ -388,15 +388,16 @@ function drawTopology() {
     const back = l.kind === 'ticket' && l.sentBack, kind = kindOf(l);
     const branch = l.kind === 'ticket' ? L.branches.find(row => String(row.ticket.id) === String(l.ticket)) : null;
     const jayBranch = branch && (l.agentFrom === HUMAN || l.from === HUMAN);
-    const path = jayBranch
+    const pathPoints = jayBranch
       ? (() => {
           const route = L.routes.get(String(l.ticket));
           const target = route?.get(l.to) || l.to;
-          const points = L.branchPaths.find(item => String(item.ticket) === String(l.ticket)
+          return L.branchPaths.find(item => String(item.ticket) === String(l.ticket)
             && String(item.target) === String(target))?.points || [];
-          return points.length ? `M${points.map(point => `${point[0]} ${point[1]}`).join('L')}` : '';
         })()
-      : circleCurve(a, b, back, L.nodes, L.width, L.height, L.labels);
+      : L.linkPaths.find(item => item.key === l.key)?.points || [];
+    const path = pathPoints.length ? `M${pathPoints.map(point => `${point[0]} ${point[1]}`).join('L')}` : '';
+    if (!path) return '';
     const sender = l.kind === 'ticket' && l.from === HUMAN ? l.sender : null;
     const ticket = l.ticket ? (view.d.tickets || []).find(t => String(t.id) === String(l.ticket)) : null;
     const endpointName = id => {
@@ -409,7 +410,7 @@ function drawTopology() {
     const cls = `t-edge ${kind}${l.kind === 'message' ? ' dash' : ''}${back ? ' return dash' : ''}${newest ? ' newest' : ''}${touches(l) ? ' hot' : ' dim'}`;
     const description = `${back ? 'Sent back' : l.kind === 'ticket' ? 'Ticket' : 'Message'}: ${title}${l.count > 1 ? ` (${l.count} hand-offs)` : ''}`;
     return { hot: touches(l), html: `<g class="t-handoff" role="button" tabindex="0" data-handoff="${h(l.key)}" aria-label="${h(description)}"><path class="t-edge-hit" d="${path}"/><path class="${cls}" data-stroke="${commColor(l)}" d="${path}" marker-end="url(#${marker})" aria-hidden="true"/></g>${l.count > 1 ? `<text class="t-edge-count" x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 - 8}" aria-hidden="true">${l.count}</text>` : ''}` };
-  }).filter(Boolean).sort((a, b) => a.hot - b.hot);
+   }).filter(Boolean).sort((a, b) => a.hot - b.hot);
   const branchEdges = filter.topo === 'msg' ? [] : L.branches.flatMap(({ ticket, ids }) => {
     const first = places.get(ids[1]), jay = places.get(HUMAN);
     if (!first || !jay || links.some(l => l.kind === 'ticket' && String(l.ticket) === String(ticket.id))) return [];

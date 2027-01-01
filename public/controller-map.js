@@ -803,13 +803,13 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
   ]));
   const activeNamed = list.filter(s => s.working && !s.seat && !activeTicketAgents.has(s.id) && !activeTicketAgents.has(s.name));
   const ticketAgentMax = Math.max(0, ...ticketRows.map(row => row.seatCount));
-  const columns = phone ? 1 : Math.max(5, Math.min(ticketAgentMax + 1, Math.floor(width / ringDiameter)));
+  const columns = phone ? 1 : Math.max(5, Math.min(ticketAgentMax + 1, Math.floor(width / (ringDiameter + 4))));
   const step = width / columns, seatsPerRow = phone ? 1 : Math.max(1, columns - 1);
   const branchPaths = [], branches = [], routes = new Map(), nodes = [], labels = [];
   const placed = new Set([HUMAN]), ticketParticipants = new Set();
   const titleRows = [];
   const rowGap = phone ? 18 : 10, foldStep = phone ? diameter + 68 : diameter + 74;
-  let cursorY = phone ? 18 : 12;
+  let cursorY = phone ? circleR * 3 + 62 : 12;
   const placeTickets = rows => {
     for (const row of rows) {
       const folds = Math.max(1, Math.ceil(row.seatCount / seatsPerRow));
@@ -826,25 +826,14 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
       });
       row.participants.forEach(id => ticketParticipants.add(id));
       routes.set(String(row.ticket.id), row.route);
+      const firstAgentX = phone ? width / 2 : step * 1.5;
       const branch = {
         ticket: row.ticket, ids: row.ids, top: rowTop, y: firstCenterY,
-        laneX: phone ? 0 : step, laneWidth: phone ? width : width - step,
-        labelCenterX: phone ? width / 2 : step * 1.5,
+        laneX: phone ? 12 : firstAgentX - circleR - 13, laneWidth: phone ? width - 24 : width - (firstAgentX - circleR - 13),
+        labelCenterX: phone ? width / 2 : firstAgentX,
         firstAt: row.firstAt, foldRows: folds, slots, inUse: row.inUse,
       };
       branches.push(branch); titleRows.push(branch);
-      for (const id of firstIds) {
-        const target = nodes.find(node => node.id === id);
-        if (!target) continue;
-        const jayX = phone ? width / 2 : step / 2, jayY = phone ? cursorY + circleR + 6 : firstCenterY;
-        const targetLeft = target.x - circleR;
-        branchPaths.push({
-          ticket: row.ticket.id, target: id, agent: target.agentId || target.name,
-          points: phone
-            ? [[jayX, jayY], [target.x, target.y - circleR]]
-            : [[jayX + circleR, jayY], [(jayX + step * 1.5) / 2, jayY], [(jayX + step * 1.5) / 2, target.y], [targetLeft, target.y]],
-        });
-      }
       const foldHeight = (folds - 1) * foldStep;
       cursorY += 48 + 14 + diameter + 74 + foldHeight + rowGap;
     }
@@ -875,6 +864,51 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
     : circleR + 28;
   const centerX = phone ? width / 2 : step / 2;
   nodes.unshift({ id: HUMAN, name: HUMAN_NAME, state: 'you', x: centerX, y: jayY, radius: circleR, human: true });
+  const jay = nodes[0];
+  const quadratic = (a, control, b, samples = 12) => Array.from({ length: samples + 1 }, (_, i) => {
+    const t = i / samples, u = 1 - t;
+    return [u * u * a[0] + 2 * u * t * control[0] + t * t * b[0], u * u * a[1] + 2 * u * t * control[1] + t * t * b[1]];
+  });
+  for (const branch of branches) {
+    const branchNodes = branch.ids.slice(1).map(id => nodes.find(node => node.id === id)).filter(Boolean);
+    for (const [index, target] of branchNodes.entries()) {
+      let points;
+      if (phone) {
+        points = [[jay.x, jay.y + circleR], [target.x, target.y - circleR]];
+      } else if (index === 0) {
+        const corridorX = step;
+        points = [[jay.x + circleR, jay.y], [corridorX, jay.y], [corridorX, target.y], [target.x - circleR, target.y]];
+      } else {
+        const corridorX = step, arcY = target.y - circleR - 13;
+        points = [[jay.x + circleR, jay.y], [corridorX, jay.y], [corridorX, arcY],
+          ...quadratic([corridorX, arcY], [(corridorX + target.x) / 2, arcY - 30], [target.x, target.y - circleR]).slice(1)];
+      }
+      branchPaths.push({ ticket: branch.ticket.id, target: target.id, agent: target.agentId || target.name, points });
+    }
+  }
+  const alias = new Map();
+  for (const route of routes.values()) for (const [agent, id] of route) if (agent !== HUMAN && !alias.has(agent)) alias.set(agent, id);
+  const rimPoints = (a, b, gap = 5) => {
+    const dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy) || 1;
+    const ux = dx / length, uy = dy / length;
+    return [[a.x + ux * (circleR + gap), a.y + uy * (circleR + gap)],
+      [b.x - ux * (circleR + gap), b.y - uy * (circleR + gap)]];
+  };
+  const linkPaths = (links || []).flatMap(link => {
+    const route = link.ticket ? routes.get(String(link.ticket)) : null;
+    const from = route?.get(link.from) || alias.get(link.from) || link.from;
+    const to = route?.get(link.to) || alias.get(link.to) || link.to;
+    const a = nodes.find(node => node.id === from), b = nodes.find(node => node.id === to);
+    if (!a || !b || a.human || b.human) return [];
+    if (link.kind === 'message' && !(a.branch && a.branch === b.branch && a.y === b.y && Math.abs(a.ticketOrder - b.ticketOrder) === 1)) return [];
+    let points;
+    if (link.kind === 'ticket' && link.sentBack) {
+      const [start, end] = rimPoints(a, b);
+      points = quadratic(start, [(start[0] + end[0]) / 2, Math.min(start[1], end[1]) - 2 * (circleR + 24)], end);
+    } else if (a.y === b.y || a.x === b.x) points = rimPoints(a, b, 6);
+    else points = rimPoints(a, b, 6);
+    return [{ key: link.key, ticket: link.ticket || null, kind: link.kind, from, to, points }];
+  });
   const idleY = idleStart, activeY = workingStart;
   for (const branch of branches) {
     labels.push({ kind: 'ticket-title', x: branch.laneX, y: branch.top, width: width - branch.laneX, height: 16, ticket: branch.ticket.id });
@@ -884,14 +918,11 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
   if (activeNamed.length) labels.push({ kind: 'group-title', x: 8, y: activeY, width: Math.max(1, width - 16), height: 24, group: 'working' });
   if (idle.length) labels.push({ kind: 'group-title', x: 8, y: idleY, width: Math.max(1, width - 16), height: 24, group: 'idle' });
   for (const node of nodes) {
-    const labelWidth = Math.max(1, Math.min(phone ? width - 24 : step, node.x * 2, (width - node.x) * 2));
+    const labelWidth = Math.max(1, Math.min(phone ? width - 24 : step - 16, node.x * 2, (width - node.x) * 2));
     labels.push({ kind: 'name-status', x: node.x - labelWidth / 2, y: node.y + circleR + 12, width: labelWidth, height: 38, id: node.id });
   }
   const rowCount = Math.ceil(idle.length / columns);
   const height = Math.max(viewportHeight, cursorY + 24, idle.length ? idleStart + 38 + diameter + 58 + (rowCount - 1) * foldStep : 0);
-  const alias = new Map();
-  for (const route of routes.values()) for (const [agent, id] of route) if (agent !== HUMAN && !alias.has(agent)) alias.set(agent, id);
-  const linkPaths = [];
   return {
     nodes, branches, routes, alias, labels, branchPaths, linkPaths, width, height, centerX, centerY: jayY,
     idleCount: idle.length, idleY, activeY, activeCount: activeNamed.length, circleR, diameter,

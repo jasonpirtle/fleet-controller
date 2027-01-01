@@ -336,7 +336,7 @@ test('replay-style rows use fixed-width circles, shared columns, fold safely, an
       assert.equal(L.width, width, `${pageWidth}px: map does not overflow horizontally`);
       assert.equal(L.circleR, expectedRadius, `${pageWidth}px: circle size follows width, not ticket count`);
       assert.equal(L.nodes.every(node => node.radius === expectedRadius), true, 'Jay and agents share a size');
-      assert.equal(L.columns, count ? Math.max(5, Math.min(agentsPerTicket + 1, Math.floor(width / (expectedRadius * 2 + 26)))) : 5);
+      assert.equal(L.columns, count ? Math.max(5, Math.min(agentsPerTicket + 1, Math.floor(width / (expectedRadius * 2 + 30)))) : 5);
       assert.equal(L.nodes.filter(node => node.human).length, 1, 'Jay appears once');
       for (const node of L.nodes) {
         assert.ok(node.x - expectedRadius - 13 >= 0 && node.x + expectedRadius + 13 <= width,
@@ -374,6 +374,38 @@ test('ticket participants are not duplicated and working agents use a row after 
   const L = circleLayout([seat, named, free], [ticket], [], { minWidth: 912, minHeight: 455 });
   assert.equal(L.nodes.filter(node => node.name === 'on_ticket').length, 1);
   assert.ok(L.nodes.find(node => node.id === 'free').y > L.nodes.find(node => node.id === seat.id).y);
+});
+
+test('topology ticket and safe message paths are computed in the layout for the drawing', () => {
+  const ticket = {
+    id: 'tkt_line_rows', state: 'open', hops: ['one', 'two', 'three', 'four'].map((agent, i) => ({
+      agent, stage: ['route', 'build', 'test', 'decide'][i], started: now + i,
+    })),
+  };
+  const seats = ticket.hops.map(hop => ({
+    id: `seat:${ticket.id}:${hop.agent}`, name: hop.agent, ticket: ticket.id, seat: true,
+  }));
+  const links = [
+    { key: 'jay-first', kind: 'ticket', ticket: ticket.id, from: HUMAN, to: 'one' },
+    { key: 'first-second', kind: 'ticket', ticket: ticket.id, from: 'one', to: 'two' },
+    { key: 'sent-back', kind: 'ticket', ticket: ticket.id, from: 'two', to: 'one', sentBack: true },
+    { key: 'safe-message', kind: 'message', ticket: ticket.id, from: 'one', to: 'two' },
+    { key: 'unsafe-message', kind: 'message', from: 'one', to: 'four' },
+  ];
+  const L = circleLayout(seats, [ticket], links, { minWidth: 912, minHeight: 455 });
+  const first = L.nodes.find(node => node.name === 'one'), second = L.nodes.find(node => node.name === 'two');
+  const jayPath = L.branchPaths.find(path => path.ticket === ticket.id && path.target === first.id);
+  const laterJayPath = L.branchPaths.find(path => path.ticket === ticket.id && path.target === second.id);
+  assert.deepEqual(jayPath.points[0], [L.centerX + L.circleR, L.centerY]);
+  assert.deepEqual(jayPath.points.at(-1), [first.x - L.circleR, first.y]);
+  assert.ok(laterJayPath.points.length > jayPath.points.length, 'Jay handoff to a later agent is an upper arc');
+  assert.deepEqual(laterJayPath.points.at(-1), [second.x, second.y - L.circleR]);
+  const straight = L.linkPaths.find(path => path.key === 'first-second');
+  assert.deepEqual(straight.points, [[first.x + L.circleR + 6, first.y], [second.x - L.circleR - 6, second.y]]);
+  const back = L.linkPaths.find(path => path.key === 'sent-back');
+  assert.ok(back.points.length > 2 && back.points.some(point => point[1] < first.y - L.circleR), 'sent-back uses an upper arc');
+  assert.ok(L.linkPaths.some(path => path.key === 'safe-message'));
+  assert.equal(L.linkPaths.some(path => path.key === 'unsafe-message'), false, 'unsafe messages are left for Activity');
 });
 
 test('the person is not also an agent, and unknown usage is not zero', () => {
