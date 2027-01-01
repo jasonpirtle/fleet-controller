@@ -1131,13 +1131,16 @@ export function constellationLayout(list = [], tickets = [], links = [], { minWi
   }
 
   // Geometry sizing.
-  const padX = phone ? 14 : 18;
+  const padX = phone ? 14 : 12;
   const headerH = 38;
   const topPad = 24;
-  const nodeH = 62;
+  const nodeH = 84;
   const nodeGapY = 18;
-  const originW = phone ? Math.min(280, widthFloor - padX * 2) : 122;
-  const stageW = phone ? Math.min(320, widthFloor - padX * 2) : 156;
+  const minCardW = 122, maxCardW = 190, minGap = 26;
+  const cardWidth = count => (widthFloor - padX * 2 - (activeCols.length - 1) * minGap) / Math.max(1, count);
+  const fitW = Math.floor(Math.min(maxCardW, Math.max(minCardW, cardWidth(activeCols.length))));
+  const originW = phone ? Math.min(280, widthFloor - padX * 2) : fitW;
+  const stageW = phone ? Math.min(320, widthFloor - padX * 2) : fitW;
   const subGapX = 12;
 
   const nodes = [];
@@ -1171,13 +1174,15 @@ export function constellationLayout(list = [], tickets = [], links = [], { minWi
     flowBottom = cursorY;
   } else {
     // Multi-column stage architecture.
+    let spare = widthFloor - padX * 2 - (activeCols.length - 1) * minGap - activeCols.length * fitW;
     for (const col of activeCols) {
       col.cardW = col.id === 'origin' ? originW : stageW;
-      col.subCols = col.id === 'origin' ? 1 : Math.min(2, Math.max(1, Math.ceil(col.items.length / 6)));
+      const split = col.id !== 'origin' && col.items.length > 6 && spare >= fitW + subGapX;
+      if (split) spare -= fitW + subGapX;
+      col.subCols = split ? 2 : 1;
       col.colW = col.subCols * col.cardW + (col.subCols - 1) * subGapX;
     }
     const sumColW = activeCols.reduce((s, c) => s + c.colW, 0);
-    const minGap = 44;
     const neededW = padX * 2 + sumColW + Math.max(0, activeCols.length - 1) * minGap;
     width = Math.max(widthFloor, neededW);
     const colGap = activeCols.length > 1
