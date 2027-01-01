@@ -82,9 +82,9 @@ test('topology labels and agent typography are large enough for the enlarged cir
   assert.match(rule('.t-branch-title'), /font-size:\s*12px/);
   assert.match(rule('.t-branch-number'), /font-size:\s*12px/);
   assert.match(rule('.t-branch-meta, .t-group-title'), /font-size:\s*12px/);
-  assert.match(rule('.t-circle-name'), /font-size:\s*14px/);
-  assert.match(rule('.t-circle-status'), /font-size:\s*12px/);
-  assert.match(rule('.t-circle .t-initials'), /clamp\(16px,\s*1\.2vw,\s*20px\)/);
+  assert.match(rule('.t-circle-name'), /font-size:\s*clamp\(12px,/);
+  assert.match(rule('.t-circle-status'), /font-size:\s*clamp\(12px,/);
+  assert.match(rule('.t-circle .t-initials'), /clamp\(16px,/);
 });
 
 test('topology reserves a stable scrollbar gutter', () => {
@@ -93,6 +93,15 @@ test('topology reserves a stable scrollbar gutter', () => {
 
 test('topology movement stops for reduced-motion preferences', () => {
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.t-edge\.dash\s*\{\s*animation:\s*none/);
+});
+
+test('ticket-seat actions and inspector grids shrink without repeating disabled reasons', () => {
+  assert.match(rule('.inspector'), /grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(rule('.action-grid'), /repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(rule('.act-btn'), /min-width:\s*0/);
+  assert.match(rule('.act-btn'), /white-space:\s*normal/);
+  assert.match(controller, /<p class="action-disabled-reason">Unavailable for ticket seats<\/p>/);
+  assert.doesNotMatch(controller, /<span class="action-disabled-reason">Unavailable for ticket seats<\/span>/);
 });
 
 test('communication lines have keyboard targets, a 14px hit area, and line colors independent of stage colors', () => {
