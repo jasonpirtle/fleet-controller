@@ -57,6 +57,7 @@ test('a card and a node show working, blocked, or both, in words and in signs', 
   const want = { anvil: [true, false], agy: [true, false], wire: [false, true], forge: [true, true], 'opencode-pm': [false, false] };
   for (const [view, find, outline] of [['1', card, 'is-working'], ['2', node, ' working']]) {
     press(view);
+    if (view === '2') on.click({ target: { closest: selector => selector === '[data-topo-lens]' ? { dataset: { topoLens: 'map' } } : null } });
     for (const [id, [working, blocked]] of Object.entries(want)) {
       const html = find(id);
       assert.deepEqual(has(html, outline, '>Working', 'blocked', view === '2' ? 't-alert-mark' : 'stop-sign', 'Blocked'), [working, working, blocked, view === '2' ? (blocked || id === 'agy') : blocked, blocked], `${id} in view ${view}`);
@@ -73,6 +74,7 @@ test('a card and a node show working, blocked, or both, in words and in signs', 
     assert.ok(card(id).includes(`Stage:</span> ${workspace === 'sample-api' ? 'build' : 'test'}`));
   }
   press('2');
+  on.click({ target: { closest: selector => selector === '[data-topo-lens]' ? { dataset: { topoLens: 'map' } } : null } });
   for (const [workspace, ticket] of [['sample-api', 'tkt_sample1'], ['sample-web', 'tkt_sample5']]) {
     const id = `seat:${workspace}:${ticket}`, html = topologyNode(id);
     assert.ok(html.includes('class="t-circle-name"'));

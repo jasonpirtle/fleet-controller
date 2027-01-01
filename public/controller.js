@@ -3,7 +3,7 @@ import * as A from './controller-actions.js';
 import { createAssistant, renderInspectorMessages } from './controller-assistant.js';
 import { ask } from './controller-dialog.js';
 import { flows as circleFlows } from './circles-data.js';
-import { renderCircles } from './controller-circles.js';
+import { renderCircles, updateCircleClocks } from './controller-circles.js';
 import { COLUMNS, COMM_COLORS, HEALTH, HUMAN, HUMAN_NAME, STAGE_COLORS, active, ago, circleLayout, compact, constellationLayout, fixHint, incidents, lines, moves, needs, parseInboxItem, pipelineModel, stations, until } from './controller-map.js';
 const $ = id => document.getElementById(id);
 const clock = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -2192,6 +2192,9 @@ try {
 
 await refresh();
 if (!SAMPLE) setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+setInterval(() => {
+  if (!document.hidden && page === 'topology' && topoLayout === 'circles') updateCircleClocks($('topo'));
+}, 1000);
 function renderMapTopology() {
   const canvas = $('topo'), scrollTop = canvas.scrollTop, scrollLeft = canvas.scrollLeft;
   const topologyAll = filter.show === 'working' || filter.show === 'ateam'

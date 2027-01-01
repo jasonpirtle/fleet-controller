@@ -1,0 +1,120 @@
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm, access } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createController } from '../server.mjs';
+
+const candidates = [
+  process.env.CHROME_PATH,
+  process.env.CHROMIUM_PATH,
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+];
+let chromePath;
+for (const candidate of candidates.filter(Boolean)) {
+  try { await access(candidate); chromePath = candidate; break; } catch {}
+}
+if (!chromePath) {
+  console.error('Chrome not found (set CHROME_PATH to a Chrome or Edge executable).');
+  process.exitCode = 1;
+} else {
+  const freePort = () => new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(error => error ? reject(error) : resolve(port));
+    });
+  });
+  const port = await freePort(), debugPort = await freePort();
+  const server = createController({ fleetUrl: 'http://127.0.0.1:1', readOnly: true, notifyIntervalMs: 0 });
+  const profile = await mkdtemp(path.join(tmpdir(), 'fleet-controller-page-'));
+  let browser;
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, '127.0.0.1', resolve);
+    });
+    browser = spawn(chromePath, [
+      '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-gpu',
+      `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`,
+      'about:blank',
+    ], { stdio: 'ignore', windowsHide: true });
+    let endpoint;
+    for (let i = 0; i < 100 && !endpoint; i++) {
+      if (browser.exitCode !== null) throw new Error(`Chrome exited with code ${browser.exitCode}`);
+      try { endpoint = await (await fetch(`http://127.0.0.1:${debugPort}/json/version`)).json(); }
+      catch { await delay(100); }
+    }
+    if (!endpoint?.webSocketDebuggerUrl) throw new Error('Chrome DevTools endpoint did not start');
+    const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, { method: 'PUT' })).json();
+    const ws = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    let id = 0;
+    const pageErrors = [];
+    const pending = new Map();
+    ws.onmessage = event => {
+      const message = JSON.parse(event.data), item = pending.get(message.id);
+      if (message.method === 'Runtime.exceptionThrown') pageErrors.push(message.params.exceptionDetails.text || 'uncaught page exception');
+      if (item) { pending.delete(message.id); message.error ? item.reject(new Error(message.error.message)) : item.resolve(message.result); }
+    };
+    const command = (method, params = {}) => new Promise((resolve, reject) => {
+      const current = ++id;
+      pending.set(current, { resolve, reject });
+      ws.send(JSON.stringify({ id: current, method, params }));
+    });
+    await command('Page.enable');
+    await command('Runtime.enable');
+    await command('Page.addScriptToEvaluateOnNewDocument', { source: "window.__pageErrors=[];addEventListener('error',e=>window.__pageErrors.push(e.message));addEventListener('unhandledrejection',e=>window.__pageErrors.push(String(e.reason)));" });
+    await command('Emulation.setDeviceMetricsOverride', { width: 1280, height: 680, deviceScaleFactor: 1, mobile: false });
+    await command('Page.navigate', { url: `http://127.0.0.1:${port}/?sample` });
+    await delay(900);
+    let bad = false;
+    const views = ['circles', 'map', 'pipelines', 'constellation'];
+    for (const width of [1280, 390]) {
+      await command('Emulation.setDeviceMetricsOverride', { width, height: 680, deviceScaleFactor: 1, mobile: width < 500 });
+      for (const view of views) {
+        const selector = `[data-view="topology"]`;
+        const js = `(() => {
+          document.querySelector(${JSON.stringify(selector)})?.click();
+          document.querySelector('[data-topo-lens="${view}"]')?.click();
+          const nodes = [...document.querySelectorAll('#topo .circle-row .circle-ticket > *, #topo .circle-step > *, #topo .circle-details')];
+          const clipped = nodes.filter(e => {
+            const s=getComputedStyle(e), clippedWithEllipsis=s.textOverflow==='ellipsis'||Number(s.webkitLineClamp)>0||(s.display==='-webkit-box'&&s.overflow==='hidden');
+            const overflowX=e.scrollWidth>e.clientWidth+1 && !clippedWithEllipsis;
+            return overflowX || (!clippedWithEllipsis && e.scrollHeight>e.clientHeight+1);
+          }).map(e => e.className?.baseVal || e.className || e.tagName);
+          const overlaps=[];
+          for(const row of document.querySelectorAll('#topo .circle-row')){
+            const items=[...row.querySelectorAll(':scope > .circle-ticket, :scope > .circle-steps > .circle-step, :scope > .circle-details')];
+            for(let i=0;i<items.length;i++)for(let j=i+1;j<items.length;j++){
+              const a=items[i].getBoundingClientRect(),b=items[j].getBoundingClientRect();
+              if(a.width&&b.width&&a.right>b.left+1&&b.right>a.left+1&&a.bottom>b.top+1&&b.bottom>a.top+1)overlaps.push(row.dataset.circleRow);
+            }
+          }
+          return { view: document.querySelector('[data-topo-lens="${view}"]')?.textContent || 'missing', sideways: document.documentElement.scrollWidth > innerWidth, clipped, overlaps, errors: window.__pageErrors||[] };
+        })()`;
+        const result = await command('Runtime.evaluate', { expression: js, returnByValue: true });
+        const report = result.result.value;
+        report.errors.push(...pageErrors.splice(0));
+        console.log(`${width}px ${view}: ${JSON.stringify(report)}`);
+        if (report.sideways || report.clipped.length || report.overlaps.length || report.errors.length || report.view === 'missing') bad = true;
+      }
+    }
+    ws.close();
+    if (bad) process.exitCode = 1;
+  } catch (error) {
+    console.error(`check:page failed: ${error.message}`);
+    process.exitCode = 1;
+  } finally {
+    if (browser && browser.exitCode === null) {
+      browser.kill();
+      await new Promise(resolve => browser.once('exit', resolve));
+    }
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+    await rm(profile, { recursive: true, force: true });
+  }
+}

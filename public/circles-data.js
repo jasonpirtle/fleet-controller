@@ -6,7 +6,7 @@ const trouble = tries => {
   const out = {};
   for (const item of tries) {
     if (item.stage === 'plan' || item.who === 'pm' || !/FAIL|BLOCK|REJECT|failed/i.test(item.result)) continue;
-    const kind = /BLOCK/i.test(item.result) ? 'blocked' : item.stage === 'build' ? 'stopped' : 'sent back';
+    const kind = /BLOCK/i.test(item.result) ? 'blocked' : item.failedRun ? 'stopped' : 'sent back';
     out[item.stage] ||= {};
     out[item.stage][kind] = (out[item.stage][kind] || 0) + 1;
   }
@@ -21,14 +21,14 @@ export function flow(ticket) {
     const result = hop.outcome?.value || hop.state || '';
     const failed = /FAIL|BLOCK|REJECT|failed/i.test(result);
     const ms = finished && from ? Math.max(0, finished - from) : null;
-    steps[key] = { who: hop.agent || '', from, ms: ms || 0, state: hop.state === 'running' ? 'live' : failed ? 'bad' : 'done', rounds: (steps[key]?.rounds || 0) + 1 };
-    tries.push({ stage: key, who: hop.agent || '', model: hop.model || '', from, ms, result });
+    steps[key] = { who: hop.agent || '', from, ms: (steps[key]?.ms || 0) + (ms || 0), state: hop.state === 'running' ? 'live' : failed ? 'bad' : 'done', rounds: (steps[key]?.rounds || 0) + 1 };
+    tries.push({ stage: key, who: hop.agent || '', model: hop.model || '', from, ms, result, failedRun: hop.state === 'failed' });
   }
   const last = ticket.hops?.at(-1), now = stage[last?.stage] || 'plan';
   steps[now] ||= { who: '', from: timestamp(ticket.created), ms: 0, rounds: 1, state: 'wait' };
   if (ticket.state === 'open') steps[now].state = last?.state === 'running' ? 'live' : 'wait';
   if (ticket.state === 'blocked') steps[now].state = 'blocked';
-  if (ticket.state === 'done') steps.merged = { who: '', state: 'merged', from: timestamp(ticket.finished_at || ticket.updated_at) };
+  if (ticket.state === 'done') steps.merged = { who: '', state: 'merged', from: timestamp(ticket.finished_at || ticket.finished || ticket.updated_at) };
   return { id: String(ticket.id || ''), title: escTitle(ticket.request), project: ticket.workspace || 'no project', state: ticket.state, now, steps, tries, trouble: trouble(tries), text: String(ticket.request || ''), why: ticket.state === 'blocked' ? ticket.error || 'no reason recorded' : '', from: timestamp(ticket.created || ticket.created_at || last?.started), at: timestamp(ticket.finished_at || ticket.updated_at || last?.finished || last?.started) };
 }
 export function flows(tickets, now = Date.now()) {

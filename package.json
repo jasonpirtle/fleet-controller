@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test \"test/**/*.test.mjs\"",
-    "check:fleet": "node scripts/check-fleet.mjs"
+    "check:fleet": "node scripts/check-fleet.mjs",
+    "check:page": "node scripts/check-page.mjs"
   }
 }
