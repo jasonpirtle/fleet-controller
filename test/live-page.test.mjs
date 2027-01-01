@@ -621,8 +621,10 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   Date.now = () => realNow() + 6000;
   intervalFns[0]();
   await waitFor(() => reads.filter(path => path === '/sessions/ses_anvil_1/messages').length > priorSessionReads);
-  Date.now = realNow;
+  // The live details read this session too, before the redraw that reads it for the tab. Keep the clock
+  // ahead until the reply shows, or the tab still counts as read less than 5 seconds ago.
   await waitFor(() => get('insp-feed').innerHTML.includes('A newer live reply.'), 5000);
+  Date.now = realNow;
   assert.ok(get('insp-feed').innerHTML.indexOf('Full text read from the session by item_id.') < get('insp-feed').innerHTML.indexOf('A newer live reply.'), 'newest conversation item is last');
   assert.equal(anvilLog.scrollTop, 25, 'a live reply update preserves the reader position when they are scrolled up');
   assert.equal(inspectorInput.value, 'half written message', 'new session messages preserve the draft');
