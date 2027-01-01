@@ -399,6 +399,19 @@ test('responsive topology fits ticket lanes and keeps active agents above idle g
   const firstSize = circleLayout(stableAgents, [stableTicket], [], { minWidth: 912, minHeight: 455 }).circleR;
   const afterWorkShift = circleLayout(stableAgents.map(agent => ({ ...agent, working: !agent.working })), [stableTicket], [], { minWidth: 912, minHeight: 455 }).circleR;
   assert.equal(afterWorkShift, firstSize, 'working-state changes alone cannot resize circles');
+  const roomyOpen = {
+    id: 'tkt_roomy_open', state: 'open', workspace: 'open', request: 'Open', hops: [{ agent: 'pm', started: now }],
+  };
+  const finished = Array.from({ length: 6 }, (_, i) => ({
+    id: `tkt_finished_${i}`, state: 'done', workspace: 'finished', request: 'Finished',
+    hops: Array.from({ length: 5 }, (_, j) => ({ agent: `done_${i}_${j}`, started: now - 1000 })),
+  }));
+  const idleRows = Array.from({ length: 12 }, (_, i) => ({ id: `idle_more_${i}`, name: `idle_more_${i}`, column: 'support', working: false }));
+  const roomySeats = [...roomyOpen.hops.map(hop => ({ id: `seat:${roomyOpen.id}:${hop.agent}`, name: hop.agent, ticket: roomyOpen.id, seat: true })), ...finished.flatMap(ticket => ticket.hops.map(hop => ({ id: `seat:${ticket.id}:${hop.agent}`, name: hop.agent, ticket: ticket.id, seat: true })))];
+  const baseRoomy = circleLayout(roomySeats, [roomyOpen], [], { minWidth: 1552, minHeight: 725 }).circleR;
+  const withBelowFold = circleLayout([...roomySeats, ...idleRows], [roomyOpen, ...finished], [], { minWidth: 1552, minHeight: 725 }).circleR;
+  assert.equal(baseRoomy, 60, 'the radius reaches the 120px maximum when active work has room');
+  assert.equal(withBelowFold, baseRoomy, 'finished tickets and idle agents below the fold do not constrain radius');
 });
 
 test('the person is not also an agent, and unknown usage is not zero', () => {
