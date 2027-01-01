@@ -2305,4 +2305,3 @@ function renderMapTopology() {
   canvas.scrollTop = scrollTop;
   canvas.scrollLeft = scrollLeft;
 }
-

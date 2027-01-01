@@ -2065,9 +2065,21 @@ details.chat-tool.st-running .chat-tstat { color: #fcd34d; }
 .t-card-sub, .t-micro, .t-ctx-pct { font-size: 12.5px; }
 .pipe-request { font-size: 15px; }
 .pipe-step-name { font-size: 14.5px; }
+.pipe-sec-title { font-size: 13px; }
+.pipe-req-more { font-size: 13px; }
+.pipe-req-full, .pipe-blocker { font-size: 14px; }
+.pipe-unblock { font-size: 13px; }
+.pipe-step-meta { font-size: 13px; }
+.pipe-conn { font-size: 14px; }
+.pipe-agent-top { font-size: 15px; }
+.pipe-agent-now { font-size: 13.5px; }
+.pipe-msg-row { font-size: 14px; }
+.pipe-msg-route { font-size: 13.5px; }
+.pipe-empty { font-size: 15px; }
 .pipe-view, .pipe-section, .pipe-card, .pipe-stepper, .pipe-unit, .pipe-step-body { min-width: 0; }
 .pipe-badges .pill, .pipe-step-name, .pipe-step-meta { min-width: 0; overflow-wrap: anywhere; }
 .pipe-msg-route { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.pipe-step-meta { font-size: 13px; }
 
 @media (max-width: 560px) {
   .pipe-view { padding-inline: 10px; }

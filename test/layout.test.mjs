@@ -93,6 +93,7 @@ test('topology labels and agent typography are large enough for the enlarged cir
   assert.match(lastRule('.t-card-sub, .t-micro, .t-ctx-pct'), /font-size:\s*12\.5px/);
   assert.match(lastRule('.pipe-request'), /font-size:\s*15px/);
   assert.match(lastRule('.pipe-step-name'), /font-size:\s*14\.5px/);
+  assert.match(lastRule('.pipe-step-meta'), /font-size:\s*13px/);
 });
 
 test('topology lens switch is keyboard-operable, remembers only known views, and Fit preserves readable scale', () => {
