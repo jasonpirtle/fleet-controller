@@ -60,7 +60,7 @@ function makeDom() {
     hidden: true,
     innerHTML: '',
     addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
-    querySelector: () => null,
+    querySelector() { return this.input || null; },
     querySelectorAll: () => [],
     scrollIntoView() {},
     emit(type, ev) { for (const fn of listeners[type] || []) fn(ev); },
@@ -93,6 +93,7 @@ function setupAssistant(t, opts = {}) {
     getUnreadBadge: () => dom.badge,
     getShell: () => dom.shell,
     getStations: () => stationsList,
+    getContext: opts.getContext || (() => []),
     storage,
     matchMediaFn: q => ({ matches: q.includes('min-width: 1220px') }),
     setIntervalFn: () => 0,
@@ -102,6 +103,118 @@ function setupAssistant(t, opts = {}) {
   t.after(() => assistant.destroy());
   return { dom, storage, assistant, setStations: next => { stationsList = next; } };
 }
+
+test('Jay PA opens cp-commander directly, shows its context row, and focuses the composer', async t => {
+  if (!globalThis.CSS) globalThis.CSS = { escape: s => String(s).replace(/[^\w-]/g, '\\$&') };
+  const base = station('cp-commander', { session: 'stale-agent-session' });
+  const contextRow = {
+    agent: 'cp-commander', session_id: 'ses_jay_pa', tokens: 75_000, limit: 150_000,
+    idle: true, last_at: Date.now() - 2 * 60_000,
+  };
+  const dom = makeDom();
+  const input = { value: '', focused: false, focus() { this.focused = true; }, setSelectionRange() {} };
+  dom.root.input = input;
+  const requested = [], writes = [];
+  const assistant = createAssistant({
+    getRoot: () => dom.root,
+    getHeaderButton: () => dom.btn,
+    getUnreadBadge: () => dom.badge,
+    getShell: () => dom.shell,
+    getStations: () => [base],
+    getContext: () => [contextRow],
+    storage: makeStorage(),
+    matchMediaFn: () => ({ matches: false }),
+    loadFn: async path => {
+      requested.push(path);
+      return { data: [{ id: 'jay-reply', type: 'assistant', content: [{ type: 'text', text: 'Jay only reply' }], time: { created: 1, completed: 2 } }] };
+    },
+    sendFn: async req => { writes.push(req); return { ok: true }; },
+  });
+  t.after(() => assistant.destroy());
+
+  assistant.openJayAssistant();
+  await flush();
+  assert.deepEqual(assistant.getState().visiblePaneIds, ['cp-commander']);
+  assert.match(dom.root.innerHTML, /Jay&#39;s PA|Jay's PA/);
+  assert.match(dom.root.innerHTML, /ses_jay_pa/);
+  assert.match(dom.root.innerHTML, /Context 50%/);
+  assert.match(dom.root.innerHTML, /Active 2 min ago/);
+  assert.match(dom.root.innerHTML, /Jay only reply/);
+  assert.doesNotMatch(dom.root.innerHTML, /data-agent-picker|chat-tablist|Open agent…|Side by side|Ask several/);
+  assert.equal(input.focused, true);
+  assert.deepEqual(requested, ['/api/sessions/ses_jay_pa/messages']);
+  assert.deepEqual(writes, []);
+});
+
+test('Jay PA with a missing agent never falls back to another agent conversation', async t => {
+  const writes = [];
+  const { dom, assistant } = setupAssistant(t, {
+    stations: [station('wire')],
+    loadFn: async () => ({ data: [{ id: 'wire-secret', type: 'assistant', content: [{ type: 'text', text: 'OTHER_AGENT_SECRET' }], time: { created: 1, completed: 2 } }] }),
+    sendFn: async req => { writes.push(req); return { ok: true }; },
+  });
+  assistant.openAgent('wire');
+  await flush();
+  assert.match(dom.root.innerHTML, /OTHER_AGENT_SECRET/);
+  assistant.openJayAssistant();
+  assert.match(dom.root.innerHTML, /Jay&#39;s PA is unavailable|Jay's PA is unavailable/);
+  assert.match(dom.root.innerHTML, /cp-commander is not listed in \/api\/agents/);
+  assert.doesNotMatch(dom.root.innerHTML, /OTHER_AGENT_SECRET|data-agent-picker|chat-tablist/);
+  assistant.closePanel();
+  assistant.openJayAssistant();
+  assert.doesNotMatch(dom.root.innerHTML, /OTHER_AGENT_SECRET/);
+  assert.deepEqual(writes, []);
+});
+
+test('Jay PA without a context session shows unknown usage and no stale session messages', async t => {
+  const oldStation = station('cp-commander', { session: 'ses_old_jay' });
+  const { dom, assistant } = setupAssistant(t, {
+    stations: [oldStation],
+    getContext: () => [{ agent: 'cp-commander', session_id: null, tokens: null, limit: 150_000, idle: true, last_at: null }],
+    loadFn: async path => ({ data: [{ id: 'old-secret', type: 'assistant', content: [{ type: 'text', text: 'OLD_SESSION_SECRET' }], time: { created: 1, completed: 2 } }] }),
+  });
+  assistant.openAgent('cp-commander');
+  await flush();
+  assert.match(dom.root.innerHTML, /OLD_SESSION_SECRET/);
+  assistant.openJayAssistant();
+  assert.match(dom.root.innerHTML, /unknown/);
+  assert.match(dom.root.innerHTML, /no standing session in \/api\/context/);
+  assert.doesNotMatch(dom.root.innerHTML, /OLD_SESSION_SECRET|ses_old_jay/);
+});
+
+test('Jay PA open, close, reload and tab rendering perform no writes or ensure calls', async t => {
+  const storage = makeStorage();
+  const cp = station('cp-commander');
+  const context = [{ agent: 'cp-commander', session_id: 'ses_jay_no_writes', tokens: null, limit: 150_000, idle: true, last_at: Date.now() }];
+  const requested = [], writes = [];
+  const options = {
+    storage,
+    stations: [cp],
+    getContext: () => context,
+    loadFn: async path => {
+      requested.push(path);
+      return { data: [] };
+    },
+    sendFn: async req => { writes.push(req); return { ok: true }; },
+  };
+  const first = setupAssistant(t, options);
+  first.assistant.openJayAssistant();
+  await flush();
+
+  const reloaded = setupAssistant(t, options);
+  reloaded.assistant.syncStations([cp]);
+  await flush();
+  assert.equal(reloaded.assistant.getState().isOpen, true);
+  assert.equal(reloaded.assistant.getState().jayAssistantMode, true);
+  assert.deepEqual(reloaded.assistant.getState().visiblePaneIds, ['cp-commander']);
+  assert.doesNotMatch(reloaded.dom.root.innerHTML, /data-agent-picker|chat-tablist|data-toggle-multi|data-toggle-split/);
+  first.assistant.closePanel();
+  reloaded.assistant.openJayAssistant();
+  reloaded.assistant.closePanel();
+  assert.deepEqual(writes, []);
+  assert.ok(requested.every(path => path.startsWith('/api/sessions/') && path.endsWith('/messages')));
+  assert.equal(requested.some(path => path.includes('/ensure')), false);
+});
 
 test('md and assistant escape hostile agent text, unsafe links, and raw error drafts without style attributes', async t => {
   const rendered = md('Hi <img src=x onerror=alert(1)>\n[bad](javascript:alert(1))\n[ok](https://example.com)\n```html\n<script>alert(1)</script>');

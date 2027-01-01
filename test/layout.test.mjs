@@ -67,6 +67,17 @@ test('desktop header controls and sample connection label stay on one line', () 
   assert.doesNotMatch(controller, /textContent\s*=\s*'Sample data, nothing is sent'/);
 });
 
+test('Jay PA layout at 1280x680 keeps its header visible and composer controls reachable', () => {
+  assert.match(controller, /if \(on\('#open-assistant'\)\) return assistant\.toggleJayAssistant\(\)/);
+  assert.match(css, /\.shell\.has-assistant\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+490px/);
+  assert.match(css, /\.assistant-panel\s*\{[^}]*min-height:\s*0[^}]*overflow:\s*hidden/);
+  assert.match(css, /\.assistant-shell\.jay-pa-mode\s*\{[^}]*grid-template-rows:\s*auto minmax\(0,\s*1fr\)/);
+  assert.match(css, /\.assistant-shell\.jay-pa-mode \.chat-pane\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column/);
+  assert.match(css, /\.assistant-shell\.jay-pa-mode \.chat-transcript\s*\{[^}]*flex:\s*1 1 auto[^}]*min-height:\s*0/);
+  assert.match(css, /\.assistant-shell\.jay-pa-mode \.chat-composer\s*\{[^}]*flex:\s*0 0 auto/);
+  assert.match(css, /\.chat-transcript\s*\{[^}]*overflow-y:\s*auto/);
+});
+
 test('Assistant is the primary header action while New ticket remains keyboard-accessible', () => {
   assert.match(html, /<button[^>]*class="cmd-btn primary" id="open-assistant"[^>]*>Assistant/);
   assert.doesNotMatch(html, /id="new-ticket"/);

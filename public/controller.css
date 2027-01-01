@@ -1359,6 +1359,14 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
   min-height: 0;
 }
 .assistant-shell:has(.multi-drawer) { grid-template-rows: auto auto auto minmax(0, 1fr); }
+.assistant-shell.jay-pa-mode { grid-template-rows: auto minmax(0, 1fr); }
+.assistant-shell.jay-pa-mode .assistant-topbar { flex-wrap: nowrap; }
+.assistant-shell.jay-pa-mode .chat-pane { display: flex; flex-direction: column; min-height: 0; }
+.assistant-shell.jay-pa-mode .chat-transcript { flex: 1 1 auto; min-height: 0; }
+.assistant-shell.jay-pa-mode .chat-composer { flex: 0 0 auto; }
+.jay-pa-unavailable { min-width: 0; min-height: 0; overflow: auto; padding: 20px; color: var(--text-2); }
+.jay-pa-unavailable h3 { margin: 0 0 8px; color: var(--text); font-size: 16px; }
+.jay-pa-unavailable p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
 .assistant-topbar {
   display: flex;
   align-items: center;
