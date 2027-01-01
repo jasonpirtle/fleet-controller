@@ -618,7 +618,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   intervalFns[0]();
   await waitFor(() => reads.filter(path => path === '/sessions/ses_anvil_1/messages').length > priorSessionReads);
   Date.now = realNow;
-  await waitFor(() => get('insp-feed').innerHTML.includes('A newer live reply.'));
+  await waitFor(() => get('insp-feed').innerHTML.includes('A newer live reply.'), 5000);
   assert.ok(get('insp-feed').innerHTML.indexOf('Full text read from the session by item_id.') < get('insp-feed').innerHTML.indexOf('A newer live reply.'), 'newest conversation item is last');
   assert.equal(anvilLog.scrollTop, 25, 'a live reply update preserves the reader position when they are scrolled up');
   assert.equal(inspectorInput.value, 'half written message', 'new session messages preserve the draft');

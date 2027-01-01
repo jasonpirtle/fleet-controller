@@ -2098,7 +2098,14 @@ document.addEventListener('keydown', e => {
   const a = ACTIONS.find(x => x.k === k);
   if (a) { closeWheel(); act(a.id); }
 });
-addEventListener('resize', () => { if (view) { draw(); assistant.render(); } });
+let resizeFrame = 0;
+addEventListener('resize', () => {
+  if (resizeFrame) cancelAnimationFrame(resizeFrame);
+  resizeFrame = requestAnimationFrame(() => {
+    resizeFrame = 0;
+    if (view) { draw(); assistant.render(); }
+  });
+});
 
 // Topology hovercard (WCAG 1.4.13 hoverable, persistent, Esc-dismissible) & canvas drag-to-pan.
 const topoEl = $('topo'), topoCardEl = $('topo-hovercard');
