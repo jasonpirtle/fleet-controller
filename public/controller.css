@@ -1177,6 +1177,9 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 /* Topology */
 .topo-wrap { flex: 1; min-height: 0; }
 .topo-canvas { overflow: auto; }
+/* The optional ticket strip is a real row; when hidden, the canvas gets its space back. */
+#view-topology .topo-wrap { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+#view-topology .topo-wrap:has(> #topo-tickets[hidden]) { grid-template-rows: auto minmax(0, 1fr) auto; }
 /* Outlines keep their width in screen pixels when the map shrinks on a phone. */
 .t-box, .t-ring, .t-focus { vector-effect: non-scaling-stroke; }
 .t-box { fill: var(--surface); stroke: rgba(255, 255, 255, .14); }
@@ -1830,6 +1833,7 @@ details.chat-tool.st-running .chat-tstat { color: #fcd34d; }
   overscroll-behavior-inline: contain;
 }
 #topo-tickets.topo-ticket-strip::-webkit-scrollbar { display: none; }
+#topo-tickets.topo-ticket-strip[hidden] { display: none; }
 #topo-tickets .tt-kicker { flex: 0 0 auto; margin-inline-end: 2px; color: var(--text-3); font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
 #topo-tickets .tt-pill {
   display: inline-flex;
@@ -1856,6 +1860,7 @@ details.chat-tool.st-running .chat-tstat { color: #fcd34d; }
 #topoSvg.topo-constellation .t-col-head { font-size: 14px; font-weight: 700; letter-spacing: .02em; fill: var(--text-2); }
 #topoSvg.topo-constellation .t-pool-rule { stroke: var(--border); stroke-width: 1; }
 #topoSvg.topo-constellation .t-ctx-fill { pointer-events: none; }
+#topoSvg.topo-constellation .t-micro { font-family: var(--font); font-size: 12.5px; }
 #topoSvg.topo-constellation .t-edge.rest { opacity: .64; }
 #topoSvg.topo-constellation .t-edge-badge rect { fill: #131823; stroke: rgba(255,255,255,.22); stroke-width: 1; }
 #topoSvg.topo-constellation .t-edge-badge.warn rect { fill: #2b1d07; stroke: #f59e0b; }

@@ -148,6 +148,17 @@ test('Constellation typography and ticket strip sizing stay scoped to that view'
   assert.match(css, /\.thc-title\s*\{[^}]*font-size:\s*13px/);
 });
 
+test('topology grid reserves the ticket-strip row and collapses it when hidden', () => {
+  assert.match(css, /#view-topology \.topo-wrap\s*\{[^}]*grid-template-rows:\s*auto auto minmax\(0,\s*1fr\) auto/);
+  assert.match(css, /#view-topology \.topo-wrap:has\(> #topo-tickets\[hidden\]\)\s*\{[^}]*grid-template-rows:\s*auto minmax\(0,\s*1fr\) auto/);
+  assert.match(css, /#topo-tickets\.topo-ticket-strip\[hidden\]\s*\{\s*display:\s*none/);
+});
+
+test('Constellation microcopy uses the narrower normal font without changing Map typography', () => {
+  assert.match(css, /#topoSvg\.topo-constellation \.t-micro\s*\{[^}]*font-family:\s*var\(--font\)[^}]*font-size:\s*12\.5px/);
+  assert.match(css, /\.t-micro \{\s*font:\s*500 10\.5px var\(--mono\)/);
+});
+
 test('resize redraw waits for the next layout frame in every view', () => {
   assert.match(controller, /addEventListener\('resize',[\s\S]*?requestAnimationFrame\(\(\) => \{[\s\S]*?if \(view\) \{ draw\(\); assistant\.render\(\); \}/);
 });
