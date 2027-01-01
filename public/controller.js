@@ -445,8 +445,8 @@ function drawTopology() {
      const titlePart = title.length > titleLimit ? `${title.slice(0, Math.max(0, titleLimit - 1))}…` : title;
      return `<text class="t-branch-title" x="${laneX}" y="${top + 17}" text-anchor="start"><title>${h(full)}</title>${h(titlePart)}<tspan class="t-branch-meta">${h(` · ${shortProject}`)}</tspan><tspan class="t-branch-number">${h(` · ${shortTicket}`)}</tspan></text>`;
     }).join('')}
-    ${L.activeCount ? `<text class="t-group-title" x="8" y="${L.activeY + 18}">Working / in conversation</text>` : ''}
-    <text class="t-group-title" x="8" y="${L.idleY + 18}">Idle · ${L.idleCount}</text>
+     ${L.activeCount ? `<text class="t-group-title" x="8" y="${L.activeY + 16}">Working · ${L.activeCount}</text>` : ''}
+     <text class="t-group-title" x="8" y="${L.idleY + 16}">Idle · ${L.idleCount}</text>
     ${L.nodes.map(n => {
       const human = n.id === HUMAN, onTicket = n.seat || n.ticketBranchAgent, c = human ? null : condition(n), r = n.radius || L.circleR;
       const selectedId = n.agentId || n.id;

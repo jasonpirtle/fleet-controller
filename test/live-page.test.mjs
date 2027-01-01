@@ -47,7 +47,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
     { id: 'tkt_seat_app', workspace: 'app', request: 'Fix <img src=x onerror=alert(1)>\nSecond request line\nThird request line\nFourth request line\nFifth request line', state: 'open', stage: 'build', hops: [{ stage: 'build', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_app', state: 'running', started: new Date().toISOString() }] },
     { id: 'tkt_seat_docs', workspace: 'documentation-reference-architecture', request: 'Document the API', state: 'open', stage: 'test', hops: [{ stage: 'test', agent: 'fe', model: 'openai/test', session_id: 'ses_seat_docs', state: 'running', started: new Date().toISOString() }] },
     { id: 'tkt_seat_next', workspace: 'next', request: 'Continue at test', state: 'open', stage: 'test', hops: [{ stage: 'build', agent: 'fe', session_id: 'ses_seat_old', state: 'done' }, { stage: 'test', agent: 'pt', session_id: 'ses_seat_pt', state: 'running', started: new Date().toISOString() }] },
-    { id: 'tkt_seat_ended', workspace: 'ended', request: 'Finished hop', state: 'open', hops: [{ stage: 'build', agent: 'pe', session_id: 'ses_seat_ended', state: 'done' }] },
+    { id: 'tkt_seat_ended', workspace: 'ended', request: 'Finished hop', state: 'open', hops: [{ agent: 'pe', session_id: 'ses_seat_ended', state: 'done' }] },
     { id: 'tkt_seat_done', workspace: 'done', request: 'Done ticket', state: 'done', hops: [{ stage: 'build', agent: 'be', session_id: 'ses_seat_done', state: 'running' }] },
     { id: 'tkt_seat_cancelled', workspace: 'cancelled', request: 'Cancelled ticket', state: 'cancelled', hops: [{ stage: 'build', agent: 'pm', session_id: 'ses_seat_cancelled', state: 'running' }] },
     { id: 'tkt_named_fe', workspace: 'named', request: 'Named agent work', state: 'open', hops: [{ stage: 'build', agent: 'fe-agent', session_id: 'ses_named_fe', state: 'running' }] },
@@ -370,6 +370,7 @@ test('normal page refresh loads inbox with dynamic session_id, renders all views
   assert.match(get('topo').innerHTML, /t-branch-number[^]*tkt_seat_app/);
   assert.doesNotMatch(get('topo').innerHTML, /<text class="t-branch-number"/, 'ticket metadata shares one heading line');
   assert.match(topologyNode(appSeat), /class="t-initials"[^>]*>Build<\/text>/, 'ticket circles show their stage word');
+  assert.match(topologyNode('seat:ended:tkt_seat_ended:pe'), /class="t-initials"[^>]*>PE<\/text>/, 'unstaged ticket agents show initials');
   assert.match(get('topo').innerHTML, /class="t-initials"[^>]*>Ask<\/text>/, 'Jay circle says Ask');
   assert.ok(get('topo').innerHTML.indexOf('t-comm-key') < get('topo').innerHTML.indexOf('<svg'), 'line key occupies its own row outside the map drawing');
   const flowHtml = get('topo').innerHTML;

@@ -317,53 +317,135 @@ test('circle topology handles zero, one, two, and six stable ticket branches plu
   assert.notEqual(circleCurve({ x: 1, y: 1, radius: 20 }, { x: 200, y: 100, radius: 20 }), circleCurve({ x: 200, y: 100, radius: 20 }, { x: 1, y: 1, radius: 20 }, true));
 });
 
-test('replay-style rows use fixed-width circles, shared columns, fold safely, and keep active tickets first', () => {
+test('full replay topology grid keeps circles, labels and rendered ticket lines clear at every viewport', () => {
   const pageSizes = [[1100, 680], [1280, 680], [1440, 800], [1920, 950], [2560, 1300]];
+  const workingCounts = [0, 1, 3, 6], idleCounts = [0, 3, 12];
+  const segmentDistance = (p, q, node) => {
+    const dx = q[0] - p[0], dy = q[1] - p[1];
+    const t = Math.max(0, Math.min(1, ((node.x - p[0]) * dx + (node.y - p[1]) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(node.x - p[0] - t * dx, node.y - p[1] - t * dy);
+  };
+  const segmentHitsBox = (a, b, box) => {
+    const inside = p => p[0] >= box.x && p[0] <= box.x + box.width && p[1] >= box.y && p[1] <= box.y + box.height;
+    if (inside(a) || inside(b)) return true;
+    const minX = Math.min(a[0], b[0]), maxX = Math.max(a[0], b[0]);
+    const minY = Math.min(a[1], b[1]), maxY = Math.max(a[1], b[1]);
+    return minX <= box.x + box.width && maxX >= box.x && minY <= box.y + box.height && maxY >= box.y;
+  };
   for (const [pageWidth, pageHeight] of pageSizes) {
     const width = pageWidth - 368, height = pageHeight - 225;
-    for (let count = 0; count <= 4; count += 1) for (let agentsPerTicket = 1; agentsPerTicket <= 6; agentsPerTicket += 1) {
-      const tickets = Array.from({ length: count }, (_, i) => ({
-        id: `tkt_replay_${pageWidth}_${count}_${i}`, workspace: `project-${i}`, request: `Work item ${i}`,
-        stage: 'build', state: i === count - 1 ? 'done' : 'open',
-        hops: Array.from({ length: agentsPerTicket }, (_, j) => ({ agent: `agent_${i}_${j}`, stage: 'build', started: now + j })),
-      }));
-      const seats = tickets.flatMap(ticket => ticket.hops.map((hop, i) => ({
-        id: `seat:${ticket.id}:${hop.agent}`, name: hop.agent, workspace: ticket.workspace, ticket: ticket.id,
-        stage: hop.stage, column: 'build', seat: true, working: ticket.state === 'open' && i === ticket.hops.length - 1, state: 'working',
-      })));
-      const L = circleLayout(seats, tickets, [], { minWidth: width, minHeight: height });
-      const expectedRadius = Math.min(52, Math.max(34, Math.round(42 + (width - 901) * 10 / 651)));
-      assert.equal(L.width, width, `${pageWidth}px: map does not overflow horizontally`);
-      assert.equal(L.circleR, expectedRadius, `${pageWidth}px: circle size follows width, not ticket count`);
-      assert.equal(L.nodes.every(node => node.radius === expectedRadius), true, 'Jay and agents share a size');
-      assert.equal(L.columns, count ? Math.max(5, Math.min(agentsPerTicket + 1, Math.floor(width / (expectedRadius * 2 + 30)))) : 5);
-      assert.equal(L.nodes.filter(node => node.human).length, 1, 'Jay appears once');
-      for (const node of L.nodes) {
-        assert.ok(node.x - expectedRadius - 13 >= 0 && node.x + expectedRadius + 13 <= width,
-          `${pageWidth}px: ${node.id} and its rings fit the map`);
-      }
-      for (const branch of L.branches) {
-        const ticketNodes = L.nodes.filter(node => node.branch === String(branch.ticket.id));
-        assert.equal(ticketNodes.length, agentsPerTicket);
-        assert.equal(ticketNodes.every(node => node.x > L.centerX), true, 'ticket agents follow Jay from the left');
-        assert.deepEqual(ticketNodes.map(node => node.ticketOrder), Array.from({ length: agentsPerTicket }, (_, i) => i));
-      }
-      if (count <= (pageWidth === 1280 ? 2 : 3) && agentsPerTicket <= 4) {
-        for (const branch of L.branches.filter(item => item.inUse)) {
-          for (const node of L.nodes.filter(item => item.branch === String(branch.ticket.id))) {
-            assert.ok(node.y + expectedRadius + 42 <= height, `${pageWidth}px: in-use name and state are visible`);
+    for (let openCount = 0; openCount <= 4; openCount += 1) for (let agentCount = 1; agentCount <= 6; agentCount += 1) {
+      for (const workingCount of workingCounts) for (const idleCount of idleCounts) {
+        const tickets = Array.from({ length: openCount }, (_, i) => ({
+          id: `tkt_grid_${pageWidth}_${openCount}_${agentCount}_${i}`, workspace: `project-${i}`,
+          request: `Work item ${i}`, state: i % 2 ? 'blocked' : 'open',
+          hops: Array.from({ length: agentCount }, (_, j) => ({
+            agent: `agent_${i}_${j}`, stage: ['route', 'build', 'test', 'decide'][j % 4], started: now + j,
+          })),
+        }));
+        const finished = {
+          id: `tkt_finished_${pageWidth}_${openCount}_${agentCount}`, workspace: 'finished', request: 'Finished',
+          state: 'done', hops: Array.from({ length: 3 }, (_, i) => ({ agent: `finished_${i}`, stage: 'build', started: now - 100 + i })),
+        };
+        const shownTickets = [...tickets, finished];
+        const ticketSeats = shownTickets.flatMap(ticket => ticket.hops.map((hop, i) => ({
+          id: `seat:${ticket.id}:${hop.agent}`, name: hop.agent, ticket: ticket.id, workspace: ticket.workspace,
+          stage: hop.stage, column: 'build', seat: true, working: ticket.state !== 'done' && i === ticket.hops.length - 1,
+          state: ticket.state === 'done' ? 'done' : 'working',
+        })));
+        const working = Array.from({ length: workingCount }, (_, i) => ({
+          id: `working_${i}`, name: `working_${i}`, working: true, state: 'working', column: 'support',
+        }));
+        const idle = Array.from({ length: idleCount }, (_, i) => ({
+          id: `idle_${i}`, name: `idle_${i}`, working: false, state: 'idle', column: 'support',
+        }));
+        const links = tickets.flatMap(ticket => [
+          { key: `${ticket.id}:jay`, kind: 'ticket', ticket: ticket.id, from: HUMAN, to: ticket.hops[0].agent },
+          ...ticket.hops.slice(1).map((hop, i) => ({
+            key: `${ticket.id}:${i}`, kind: 'ticket', ticket: ticket.id, from: ticket.hops[i].agent, to: hop.agent,
+          })),
+          ...(ticket.hops.length > 1 ? [{
+            key: `${ticket.id}:back`, kind: 'ticket', ticket: ticket.id,
+            from: ticket.hops[1].agent, to: ticket.hops[0].agent, sentBack: true,
+          }] : []),
+          ...(ticket.hops.length > 1 ? [{
+            key: `${ticket.id}:msg`, kind: 'message', ticket: ticket.id,
+            from: ticket.hops[0].agent, to: ticket.hops[1].agent,
+          }] : []),
+        ]);
+        const L = circleLayout([...ticketSeats, ...working, ...idle], shownTickets, links, { minWidth: width, minHeight: height });
+        const maxAgents = openCount ? Math.max(3, agentCount) : 3;
+        const expectedRadius = Math.min(52, Math.max(34, Math.round(42 + (width - 901) * 10 / 651)));
+        const expectedColumns = Math.max(5, Math.min(maxAgents + 1, Math.floor(width / (expectedRadius * 2 + 30))));
+        assert.equal(L.width, width, `${pageWidth}px: map width fits`);
+        assert.equal(L.columns, expectedColumns,
+          `${pageWidth}px: shared, even columns (open=${openCount}, agents=${agentCount}, radius=${expectedRadius}, got=${L.columns}, expected=${expectedColumns})`);
+        assert.equal(L.circleR, expectedRadius, `${pageWidth}px: fixed size follows width`);
+        assert.equal(L.nodes.every(node => node.radius === expectedRadius), true, 'Jay and all agents share circle size');
+        assert.equal(L.nodes.filter(node => node.human).length, 1, 'Jay appears once');
+        for (const branch of L.branches) {
+          const ticketNodes = L.nodes.filter(node => node.branch === String(branch.ticket.id));
+          const countForTicket = branch.ticket.hops.length;
+          assert.equal(ticketNodes.length, countForTicket);
+          assert.equal(L.labels.filter(box => box.kind === 'ticket-title' && box.ticket === branch.ticket.id).length, 1);
+          for (const node of ticketNodes) {
+            const fold = Math.floor(node.ticketOrder / L.seatsPerRow), slot = node.ticketOrder % L.seatsPerRow;
+            assert.equal(node.x, L.seatStep * (slot + 1.5), `${pageWidth}px: columns line ticket agents up`);
+            assert.equal(node.y, branch.y + fold * L.rowStep, `${pageWidth}px: overflow folds to row below`);
           }
         }
+        for (const node of L.nodes) assert.ok(node.x - expectedRadius - 13 >= 0 && node.x + expectedRadius + 13 <= width,
+          `${pageWidth}px: ${node.id} ring fits horizontally`);
+        for (let i = 0; i < L.nodes.length; i += 1) for (let j = i + 1; j < L.nodes.length; j += 1) {
+          const a = L.nodes[i], b = L.nodes[j];
+          assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 2 * expectedRadius + 26,
+            `${pageWidth}px: ${a.id} and ${b.id} rings do not touch`);
+        }
+        for (const box of L.labels) assert.ok(box.x >= 0 && box.x + box.width <= width, `${pageWidth}px: ${box.kind} stays in map`);
+        for (let i = 0; i < L.labels.length; i += 1) for (let j = i + 1; j < L.labels.length; j += 1) {
+          const a = L.labels[i], b = L.labels[j];
+          assert.ok(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y,
+            `${pageWidth}px: ${a.kind} and ${b.kind} labels do not overlap`);
+        }
+        for (const box of L.labels) for (const node of L.nodes) {
+          if (box.id === node.id) continue;
+          const dx = Math.max(box.x - node.x, 0, node.x - box.x - box.width);
+          const dy = Math.max(box.y - node.y, 0, node.y - box.y - box.height);
+          assert.ok(dx * dx + dy * dy >= (expectedRadius + 13) ** 2, `${pageWidth}px: ${box.kind} clears ${node.id} ring`);
+        }
+        const active = L.branches.filter(branch => branch.inUse), complete = L.branches.filter(branch => !branch.inUse);
+        const activeNodes = L.nodes.filter(node => node.branch && active.some(branch => String(branch.ticket.id) === node.branch));
+        const finishedNodes = L.nodes.filter(node => node.branch && complete.some(branch => String(branch.ticket.id) === node.branch));
+        const workingNodes = L.nodes.filter(node => working.some(agent => agent.id === node.id));
+        const idleNodes = L.nodes.filter(node => idle.some(agent => agent.id === node.id));
+        if (activeNodes.length && workingNodes.length) assert.ok(Math.max(...activeNodes.map(node => node.y)) < Math.min(...workingNodes.map(node => node.y)));
+        if (workingNodes.length && finishedNodes.length) assert.ok(Math.max(...workingNodes.map(node => node.y)) < Math.min(...finishedNodes.map(node => node.y)));
+        if (finishedNodes.length && idleNodes.length) assert.ok(Math.max(...finishedNodes.map(node => node.y)) < Math.min(...idleNodes.map(node => node.y)));
+        if ((pageWidth === 1280 && openCount <= 2 || pageWidth === 1920 && openCount <= 3) && agentCount <= 4) {
+          for (const node of activeNodes) assert.ok(node.y + expectedRadius + 42 <= height, `${pageWidth}px: active ticket name and state fit`);
+          for (const branch of active) assert.ok(branch.top + 24 <= height, `${pageWidth}px: ticket heading fits`);
+        }
+        for (const path of [...L.branchPaths, ...L.linkPaths]) for (let i = 1; i < path.points.length; i += 1) {
+          const a = path.points[i - 1], b = path.points[i];
+          for (const box of L.labels) assert.equal(segmentHitsBox(a, b, box), false,
+            `${pageWidth}px: ${path.key || path.ticket} line avoids ${box.kind}: ${JSON.stringify({ a, b, box })}`);
+          for (const node of L.nodes) assert.ok(segmentDistance(a, b, node) >= expectedRadius + 13 - 0.01,
+            `${pageWidth}px: line avoids ${node.id} ring`);
+        }
       }
-      const active = L.branches.filter(branch => branch.inUse);
-      const finished = L.branches.filter(branch => !branch.inUse);
-      if (active.length && finished.length) assert.ok(Math.max(...active.map(branch => branch.top)) < Math.min(...finished.map(branch => branch.top)));
     }
   }
   const phone = circleLayout([], [], [], { minWidth: 390, minHeight: 600 });
   assert.equal(phone.phone, true);
   assert.equal(phone.width, 390);
   assert.ok(phone.nodes.find(node => node.human).y < 390, 'Jay is visible on phone');
+  const phoneTicket = { id: 'phone_ticket', state: 'open', hops: [{ agent: 'phone_a' }, { agent: 'phone_b' }] };
+  const phoneSeats = phoneTicket.hops.map(hop => ({ id: `seat:${phoneTicket.id}:${hop.agent}`, name: hop.agent, ticket: phoneTicket.id, seat: true }));
+  const phoneLayout = circleLayout(phoneSeats, [phoneTicket], [], { minWidth: 390, minHeight: 600 });
+  const phoneRow = phoneLayout.nodes.filter(node => node.branch === phoneTicket.id);
+  assert.ok(phoneRow.every(node => node.x === 195));
+  assert.ok(phoneLayout.nodes.find(node => node.human).y < phoneRow[0].y);
+  assert.ok(phoneLayout.labels.every(box => box.x >= 0 && box.x + box.width <= 390));
 });
 
 test('ticket participants are not duplicated and working agents use a row after active tickets', () => {
@@ -396,12 +478,12 @@ test('topology ticket and safe message paths are computed in the layout for the 
   const first = L.nodes.find(node => node.name === 'one'), second = L.nodes.find(node => node.name === 'two');
   const jayPath = L.branchPaths.find(path => path.ticket === ticket.id && path.target === first.id);
   const laterJayPath = L.branchPaths.find(path => path.ticket === ticket.id && path.target === second.id);
-  assert.deepEqual(jayPath.points[0], [L.centerX + L.circleR, L.centerY]);
-  assert.deepEqual(jayPath.points.at(-1), [first.x - L.circleR, first.y]);
+  assert.deepEqual(jayPath.points[0], [L.centerX + L.circleR + 14, L.centerY]);
+  assert.deepEqual(jayPath.points.at(-1), [first.x - L.circleR - 14, first.y]);
   assert.ok(laterJayPath.points.length > jayPath.points.length, 'Jay handoff to a later agent is an upper arc');
-  assert.deepEqual(laterJayPath.points.at(-1), [second.x, second.y - L.circleR]);
+  assert.deepEqual(laterJayPath.points.at(-1), [second.x, second.y - L.circleR - 14]);
   const straight = L.linkPaths.find(path => path.key === 'first-second');
-  assert.deepEqual(straight.points, [[first.x + L.circleR + 6, first.y], [second.x - L.circleR - 6, second.y]]);
+  assert.deepEqual(straight.points, [[first.x + L.circleR + 14, first.y], [second.x - L.circleR - 14, second.y]]);
   const back = L.linkPaths.find(path => path.key === 'sent-back');
   assert.ok(back.points.length > 2 && back.points.some(point => point[1] < first.y - L.circleR), 'sent-back uses an upper arc');
   assert.ok(L.linkPaths.some(path => path.key === 'safe-message'));

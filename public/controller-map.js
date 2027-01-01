@@ -808,7 +808,7 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
   const branchPaths = [], branches = [], routes = new Map(), nodes = [], labels = [];
   const placed = new Set([HUMAN]), ticketParticipants = new Set();
   const titleRows = [];
-  const rowGap = phone ? 18 : 10, foldStep = phone ? diameter + 68 : diameter + 74;
+  const rowGap = phone ? 18 : 10, foldStep = phone ? diameter + 68 : diameter + 100;
   let cursorY = phone ? circleR * 3 + 62 : 12;
   const placeTickets = rows => {
     for (const row of rows) {
@@ -840,7 +840,7 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
   };
   placeTickets(activeRows);
   const activeEndY = cursorY;
-  const workingStart = activeRows.length ? cursorY + 18 : cursorY;
+  const workingStart = activeRows.length ? cursorY + 18 : cursorY + diameter + 72;
   activeNamed.forEach((station, i) => {
     const row = Math.floor(i / columns), col = i % columns;
     const x = phone ? width / 2 : step * (col + 0.5);
@@ -852,16 +852,17 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
   placeTickets(finishedRows);
   const idle = list.filter(s => !placed.has(s.id) && !ticketParticipants.has(s.id)
     && !activeTicketAgents.has(s.id) && !activeTicketAgents.has(s.name));
-  const idleStart = cursorY + 16;
+  const jayY = phone ? circleR + 22 : activeRows.length
+    ? activeRows.reduce((sum, row) => sum + branches.find(branch => branch.ticket.id === row.ticket.id).y, 0) / activeRows.length
+    : circleR + 28;
+  const idleStart = Math.max(cursorY + 16,
+    !activeRows.length && !activeNamed.length && !finishedRows.length ? jayY + diameter + 58 : 0);
   idle.forEach((station, i) => {
     const row = Math.floor(i / columns), col = i % columns;
     const x = phone ? width / 2 : step * (col + 0.5);
     const y = idleStart + 38 + circleR + row * foldStep;
     nodes.push({ ...station, x, y, radius: circleR, idle: true });
   });
-  const jayY = phone ? circleR + 22 : activeRows.length
-    ? activeRows.reduce((sum, row) => sum + branches.find(branch => branch.ticket.id === row.ticket.id).y, 0) / activeRows.length
-    : circleR + 28;
   const centerX = phone ? width / 2 : step / 2;
   nodes.unshift({ id: HUMAN, name: HUMAN_NAME, state: 'you', x: centerX, y: jayY, radius: circleR, human: true });
   const jay = nodes[0];
@@ -874,14 +875,14 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
     for (const [index, target] of branchNodes.entries()) {
       let points;
       if (phone) {
-        points = [[jay.x, jay.y + circleR], [target.x, target.y - circleR]];
+        points = [[jay.x + circleR + 14, jay.y], [width - 4, jay.y], [width - 4, target.y], [target.x + circleR + 14, target.y]];
       } else if (index === 0) {
         const corridorX = step;
-        points = [[jay.x + circleR, jay.y], [corridorX, jay.y], [corridorX, target.y], [target.x - circleR, target.y]];
+        points = [[jay.x + circleR + 14, jay.y], [corridorX, jay.y], [corridorX, target.y], [target.x - circleR - 14, target.y]];
       } else {
         const corridorX = step, arcY = target.y - circleR - 13;
-        points = [[jay.x + circleR, jay.y], [corridorX, jay.y], [corridorX, arcY],
-          ...quadratic([corridorX, arcY], [(corridorX + target.x) / 2, arcY - 30], [target.x, target.y - circleR]).slice(1)];
+        points = [[jay.x + circleR + 14, jay.y], [corridorX, jay.y], [corridorX, arcY],
+          ...quadratic([corridorX, arcY], [(corridorX + target.x) / 2, arcY - 30], [target.x, target.y - circleR - 14]).slice(1)];
       }
       branchPaths.push({ ticket: branch.ticket.id, target: target.id, agent: target.agentId || target.name, points });
     }
@@ -902,19 +903,21 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
     if (!a || !b || a.human || b.human) return [];
     if (link.kind === 'message' && !(a.branch && a.branch === b.branch && a.y === b.y && Math.abs(a.ticketOrder - b.ticketOrder) === 1)) return [];
     let points;
-    if (link.kind === 'ticket' && link.sentBack) {
-      const [start, end] = rimPoints(a, b);
+    if (link.kind === 'ticket' && link.sentBack && a.y === b.y) {
+      const [start, end] = rimPoints(a, b, 14);
       points = quadratic(start, [(start[0] + end[0]) / 2, Math.min(start[1], end[1]) - 2 * (circleR + 24)], end);
-    } else if (a.y === b.y || a.x === b.x) points = rimPoints(a, b, 6);
-    else points = rimPoints(a, b, 6);
+    } else if (a.branch && a.branch === b.branch && a.fold !== b.fold) {
+      points = [[a.x + circleR + 14, a.y], [width - 4, a.y], [width - 4, b.y], [b.x + circleR + 14, b.y]];
+    } else if (a.y === b.y || a.x === b.x) points = rimPoints(a, b, 14);
+    else points = rimPoints(a, b, 14);
     return [{ key: link.key, ticket: link.ticket || null, kind: link.kind, from, to, points }];
   });
   const idleY = idleStart, activeY = workingStart;
   for (const branch of branches) {
     labels.push({ kind: 'ticket-title', x: branch.laneX, y: branch.top, width: width - branch.laneX, height: 16, ticket: branch.ticket.id });
   }
-  if (activeNamed.length) labels.push({ kind: 'group-title', x: 8, y: activeY, width: Math.max(1, width - 16), height: 24, group: 'working' });
-  if (idle.length) labels.push({ kind: 'group-title', x: 8, y: idleY, width: Math.max(1, width - 16), height: 24, group: 'idle' });
+  if (activeNamed.length) labels.push({ kind: 'group-title', x: 8, y: activeY, width: 100, height: 20, group: 'working' });
+  labels.push({ kind: 'group-title', x: 8, y: idleY, width: 100, height: 20, group: 'idle' });
   for (const node of nodes) {
     const labelWidth = Math.max(1, Math.min(phone ? width - 24 : step - 16, node.x * 2, (width - node.x) * 2));
     labels.push({ kind: 'name-status', x: node.x - labelWidth / 2, y: node.y + circleR + 12, width: labelWidth, height: 38, id: node.id });
