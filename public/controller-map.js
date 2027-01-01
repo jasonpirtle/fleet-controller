@@ -849,11 +849,17 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
         const labelCenterX = laneX + laneWidth / 2;
         const branch = { ticket: row.ticket, ids: row.ids, top: cursorY, y: cursorY, laneX, laneWidth, labelCenterX, firstAt: row.firstAt, foldRows: Math.ceil(row.seatCount / seatsPerRow), slots, side: labelCenterX < centerX ? -1 : 1, inUse: row.inUse };
         branches.push(branch);
-        if (firstIds.length) {
-          const first = nodes.find(node => node.id === firstIds[0]);
-          const side = branch.side, startX = centerX + side * 82, gutterX = laneX + 14;
-          const jayEdgeX = centerX + side * Math.max(circleR, 39);
-          branchPaths.push({ ticket: row.ticket.id, points: [[jayEdgeX, jayY], [startX, jayY], [startX, busY], [gutterX, busY], [gutterX, first.y], [first.x - circleR - 3, first.y], [first.x - circleR, first.y]] });
+        const side = branch.side, startX = centerX + side * 82, gutterX = laneX + 14;
+        const jayEdgeX = centerX + side * Math.max(circleR, 39);
+        for (const id of firstIds) {
+          const target = nodes.find(node => node.id === id);
+          if (!target) continue;
+          const approachY = target.y - circleR - 13;
+          branchPaths.push({
+            ticket: row.ticket.id, target: id, agent: target.agentId || target.name,
+            points: [[jayEdgeX, jayY], [startX, jayY], [startX, busY], [gutterX, busY],
+              [gutterX, approachY], [target.x, approachY], [target.x, target.y - circleR]],
+          });
         }
       });
       cursorY += rowHeight + 12;

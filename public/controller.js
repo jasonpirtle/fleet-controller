@@ -390,7 +390,10 @@ function drawTopology() {
     const jayBranch = branch && (l.agentFrom === HUMAN || l.from === HUMAN);
     const path = jayBranch
       ? (() => {
-          const points = L.branchPaths.find(item => String(item.ticket) === String(l.ticket))?.points || [];
+          const route = L.routes.get(String(l.ticket));
+          const target = route?.get(l.to) || l.to;
+          const points = L.branchPaths.find(item => String(item.ticket) === String(l.ticket)
+            && String(item.target) === String(target))?.points || [];
           return points.length ? `M${points.map(point => `${point[0]} ${point[1]}`).join('L')}` : '';
         })()
       : circleCurve(a, b, back, L.nodes, L.width, L.height, L.labels);
@@ -412,7 +415,8 @@ function drawTopology() {
     if (!first || !jay || links.some(l => l.kind === 'ticket' && String(l.ticket) === String(ticket.id))) return [];
     const name = `${first.name || labelOf(first.id)}${first.job ? ` (${first.job})` : ''}`;
     const text = `Jay to ${name}: ${ticket.workspace || 'Unknown project'}, ${ticket.stage || 'unknown stage'}, ${ticket.id}, ${ticket.state}`;
-    const points = L.branchPaths.find(item => String(item.ticket) === String(ticket.id))?.points || [];
+     const points = L.branchPaths.find(item => String(item.ticket) === String(ticket.id)
+       && String(item.target) === String(ids[1]))?.points || [];
     const path = points.length ? `M${points.map(point => `${point[0]} ${point[1]}`).join('L')}` : '';
     const to = first.agentId || first.id;
     const key = `${HUMAN}>${ids[1]}>ticket>${ticket.id}`;

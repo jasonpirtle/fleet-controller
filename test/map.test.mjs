@@ -367,7 +367,7 @@ test('responsive topology fits ticket lanes and keeps active agents above idle g
         ? a[1] >= box.y && a[1] <= box.y + box.height && Math.max(a[0], b[0]) > box.x && Math.min(a[0], b[0]) < box.x + box.width
         : a[0] === b[0] && a[0] >= box.x && a[0] <= box.x + box.width && Math.max(a[1], b[1]) > box.y && Math.min(a[1], b[1]) < box.y + box.height;
       for (const path of L.branchPaths) {
-        const targetId = L.branches.find(branch => String(branch.ticket.id) === String(path.ticket))?.ids[1];
+        const targetId = path.target;
         for (let i = 1; i < path.points.length; i += 1) {
           const a = path.points[i - 1], b = path.points[i];
           for (const box of L.labels) assert.equal(crosses(a, b, box), false, `${pageWidth}px: Jay path avoids ${box.kind}`);
@@ -439,6 +439,26 @@ test('working agents without tickets reserve visible height and ticket agents ar
         assert.ok(node.y + node.radius + 50 <= 455, `${node.name} working label fits in view`);
       }
     }
+  }
+});
+
+test('Jay handoff paths end at each ticket agent target, including later seats', () => {
+  const ticket = {
+    id: 'tkt_jay_targets', state: 'open', workspace: 'targets', request: 'Target path',
+    hops: Array.from({ length: 4 }, (_, i) => ({ agent: `target_${i}`, started: now + i })),
+  };
+  const agents = ticket.hops.map(hop => ({
+    id: `seat:${ticket.id}:${hop.agent}`, name: hop.agent, ticket: ticket.id, seat: true,
+  }));
+  const L = circleLayout(agents, [ticket], [], { minWidth: 1112, minHeight: 680 });
+  assert.equal(L.branchPaths.filter(path => String(path.ticket) === ticket.id).length, 4);
+  for (const [i, hop] of ticket.hops.entries()) {
+    const target = L.nodes.find(node => node.name === hop.agent);
+    const path = L.branchPaths.find(item => String(item.ticket) === ticket.id && item.target === target.id);
+    assert.ok(path, `${hop.agent} has a rendered Jay path`);
+    assert.deepEqual(path.points.at(-1), [target.x, target.y - target.radius]);
+    assert.ok(path.points.some(point => point[0] === L.branches[0].laneX + 14), 'path uses the ticket gutter');
+    if (i === 1 || i === 3) assert.equal(path.agent, hop.agent);
   }
 });
 
