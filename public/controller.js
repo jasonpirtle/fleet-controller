@@ -2,6 +2,8 @@ import { SOURCES, connectionText, h, load } from './controller-api.js';
 import * as A from './controller-actions.js';
 import { createAssistant, renderInspectorMessages } from './controller-assistant.js';
 import { ask } from './controller-dialog.js';
+import { flows as circleFlows } from './circles-data.js';
+import { renderCircles } from './controller-circles.js';
 import { COLUMNS, COMM_COLORS, HEALTH, HUMAN, HUMAN_NAME, STAGE_COLORS, active, ago, circleLayout, compact, constellationLayout, fixHint, incidents, lines, moves, needs, parseInboxItem, pipelineModel, stations, until } from './controller-map.js';
 const $ = id => document.getElementById(id);
 const clock = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -61,7 +63,7 @@ let controllerMeta = { readOnly: false };
 let sampleConvos = () => [];
 let page = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'board';
 const savedTopoLayout = localStorage.getItem('fleet-controller-topo-layout');
-let topoLayout = ['map', 'pipelines', 'constellation'].includes(savedTopoLayout) ? savedTopoLayout : 'map';
+let topoLayout = ['map', 'pipelines', 'constellation'].includes(savedTopoLayout) ? savedTopoLayout : savedTopoLayout === null ? 'circles' : 'map';
 let topoZoom = 'fit';
 let topoFocusTicket = null;
 let topoPanStart = null, topoPanMoved = false;
@@ -829,7 +831,7 @@ function drawTopology() {
     ? view.shown
     : [...view.shown, ...view.all.filter(s => s.seat && !s.working && (filter.show !== 'project' || s.workspace === filter.project))];
   put($('topo-agent-filters'), agentFilterControls('topology', view.all, view.links, now, view.d));
-  put($('topo-lens'), `<button type="button" class="chip${topoLayout === 'map' ? ' active' : ''}" id="topo-lens-map" data-topo-lens="map" aria-pressed="${topoLayout === 'map'}">Map</button><button type="button" class="chip${topoLayout === 'pipelines' ? ' active' : ''}" id="topo-lens-pipelines" data-topo-lens="pipelines" aria-pressed="${topoLayout === 'pipelines'}">Pipelines</button><button type="button" class="chip${topoLayout === 'constellation' ? ' active' : ''}" id="topo-lens-constellation" data-topo-lens="constellation" aria-pressed="${topoLayout === 'constellation'}">Constellation</button>`);
+  put($('topo-lens'), `<button type="button" class="chip${topoLayout === 'circles' ? ' active' : ''}" id="topo-lens-circles" data-topo-lens="circles" aria-pressed="${topoLayout === 'circles'}">Circles</button><button type="button" class="chip${topoLayout === 'map' ? ' active' : ''}" id="topo-lens-map" data-topo-lens="map" aria-pressed="${topoLayout === 'map'}">Map</button><button type="button" class="chip${topoLayout === 'pipelines' ? ' active' : ''}" id="topo-lens-pipelines" data-topo-lens="pipelines" aria-pressed="${topoLayout === 'pipelines'}">Pipelines</button><button type="button" class="chip${topoLayout === 'constellation' ? ' active' : ''}" id="topo-lens-constellation" data-topo-lens="constellation" aria-pressed="${topoLayout === 'constellation'}">Constellation</button>`);
   put($('topo-chips'), chips('topo', [['all', 'All flows'], ['ticket', `<span class="dot" data-color="${COMM_COLORS.ticket}"></span>Tickets`], ['msg', `<span class="dot" data-color="${COMM_COLORS.message}"></span>Messages`]]) + (SAMPLE ? '<button type="button" class="chip primary" id="simulate">Simulate a hand-off</button>' : ''));
   drawTopoLegend();
 
@@ -843,7 +845,8 @@ function drawTopology() {
   const rawLinks = combinedLinks.filter(l => (filter.topo === 'all' || kindOf(l) === filter.topo)
     && (filter.show !== 'project' || !l.ticket || topoTickets.some(t => String(t.id) === String(l.ticket))));
 
-  if (topoLayout === 'map') renderMapTopology();
+  if (topoLayout === 'circles') renderCircles(canvas, circleFlows(topoTickets, now), now, errors.includes('tickets'));
+  else if (topoLayout === 'map') renderMapTopology();
   else if (topoLayout === 'pipelines') renderPipelines(canvas, topologyAll, topoTickets, rawLinks, now);
   else renderConstellation(canvas, topologyAll, topoTickets, rawLinks, now);
 }
@@ -1920,7 +1923,7 @@ document.addEventListener('click', e => {
   if (on('#quota-strip')) return openQuotaModal();
   if (row) return choose(Number(row.dataset.row));
   if (topoLens) {
-    topoLayout = ['map', 'pipelines', 'constellation'].includes(topoLens.dataset.topoLens) ? topoLens.dataset.topoLens : 'map';
+    topoLayout = ['circles', 'map', 'pipelines', 'constellation'].includes(topoLens.dataset.topoLens) ? topoLens.dataset.topoLens : 'circles';
     localStorage.setItem('fleet-controller-topo-layout', topoLayout);
     hideTopoHover();
     $('topo').scrollTop = $('topo').scrollLeft = 0;

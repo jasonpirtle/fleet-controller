@@ -18,6 +18,8 @@ const FILES = new Map([
   ['/controller-dialog.js', ['controller-dialog.js', JS]],
   ['/controller-md.js', ['controller-md.js', JS]],
   ['/controller-map.js', ['controller-map.js', JS]],
+  ['/circles-data.js', ['circles-data.js', JS]],
+  ['/controller-circles.js', ['controller-circles.js', JS]],
   ['/controller-sample.js', ['controller-sample.js', JS]],
   ['/controller.css', ['controller.css', CSS]],
 ]);

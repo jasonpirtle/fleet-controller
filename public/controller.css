@@ -1177,6 +1177,47 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 /* Topology */
 .topo-wrap { flex: 1; min-height: 0; }
 .topo-canvas { overflow: auto; }
+.circles-view { min-width: 0; padding: 14px 16px 8px; }
+.circle-head { display: grid; grid-template-columns: minmax(180px, 1fr) repeat(5, minmax(76px, .55fr)) 66px; gap: 8px; padding: 0 8px 10px; color: var(--text-3); font-size: 11px; font-weight: 700; text-align: center; text-transform: uppercase; letter-spacing: .05em; }
+.circle-row { display: grid; grid-template-columns: minmax(180px, 1fr) repeat(5, minmax(76px, .55fr)) 66px; gap: 8px; align-items: center; min-height: 92px; padding: 9px 8px; border-bottom: 1px solid var(--border); border-radius: 8px; outline: none; }
+.circle-row:hover, .circle-row:focus-visible { background: var(--surface-hover); }
+.circle-ticket { min-width: 0; display: grid; gap: 3px; }
+.circle-ticket strong, .circle-ticket > span, .circle-ticket small { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.circle-ticket strong { font-size: 13px; }
+.circle-ticket > span, .circle-ticket small { color: var(--text-3); font-size: 11px; }
+.circle-steps { display: contents; }
+.circle-step { min-width: 0; display: grid; justify-items: center; align-content: center; gap: 2px; color: var(--text-2); text-align: center; }
+.circle-step i { width: 32px; height: 32px; display: grid; place-items: center; border: 2px solid var(--border-strong); border-radius: 50%; font-style: normal; font-weight: 700; }
+.circle-step.current i { width: 50px; height: 50px; border-width: 3px; color: var(--info); border-color: var(--info); font-variant-numeric: tabular-nums; }
+.circle-step.blocked i, .circle-step.problem i { color: var(--warn); border-color: var(--warn); }
+.circle-step.plan i { border-color: #a78bfa; } .circle-step.build i { border-color: #38bdf8; } .circle-step.test i { border-color: #4ade80; } .circle-step.accept i { border-color: #f472b6; }
+.circle-step b { font-size: 10px; font-weight: 600; }
+.circle-agent, .circle-step small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+.circle-problem, .circle-blocked-reason { color: var(--warn) !important; }
+.circle-details { align-self: center; min-height: 34px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--surface); color: var(--text); cursor: pointer; }
+.circle-details:focus-visible, .circle-close:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+.circle-empty { padding: 25px; text-align: center; color: var(--text-2); }
+.circle-section { margin: 12px 0 4px; padding: 9px; color: var(--text-2); font-size: 12px; border-bottom: 1px solid var(--border); }
+.circle-hint { position: sticky; bottom: 0; margin: 8px 0 0; padding: 8px; background: var(--surface); color: var(--text-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.circle-detail { position: fixed; z-index: 20; inset: 12vh max(12px, calc((100vw - 520px) / 2)) auto; max-height: 76vh; overflow: auto; padding: 16px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: 0 12px 40px #000a; }
+.circle-detail h2 { padding-right: 48px; font-size: 17px; }
+.circle-detail p { overflow-wrap: anywhere; }
+.circle-description { white-space: pre-line; }
+.circle-close { float: right; min-width: 36px; min-height: 34px; border: 0; border-radius: 6px; background: var(--surface-hover); color: var(--text); cursor: pointer; }
+.circle-tries { overflow-x: auto; } .circle-tries table { width: 100%; border-collapse: collapse; font-size: 12px; } .circle-tries td, .circle-tries th { padding: 6px; text-align: left; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .circles-view { padding: 8px; }
+  .circle-head { display: none; }
+  .circle-row { grid-template-columns: minmax(86px, .9fr) repeat(5, minmax(38px, 1fr)); gap: 3px; min-height: 106px; padding: 8px 2px; }
+  .circle-ticket { grid-row: 1 / span 2; align-self: start; gap: 5px; }
+  .circle-ticket strong { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+  .circle-step i { width: 25px; height: 25px; font-size: 11px; }
+  .circle-step.current i { width: 36px; height: 36px; }
+  .circle-step b { font-size: 9px; }
+  .circle-agent, .circle-step small { font-size: 9px; }
+  .circle-details { grid-column: 2 / 7; justify-self: end; min-height: 25px; padding: 2px 8px; }
+  .circle-detail { inset: 8vh 8px auto; max-height: 84vh; padding: 12px; }
+}
 /* The optional ticket strip is a real row; when hidden, the canvas gets its space back. */
 #view-topology .topo-wrap { grid-template-rows: auto auto minmax(0, 1fr) auto; }
 #view-topology .topo-wrap:has(> #topo-tickets[hidden]) { grid-template-rows: auto minmax(0, 1fr) auto; }
