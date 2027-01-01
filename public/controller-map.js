@@ -790,8 +790,12 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
     .sort((a, b) => Number(b.inUse) - Number(a.inUse) || a.firstAt - b.firstAt || String(a.ticket.id).localeCompare(String(b.ticket.id)));
 
   const activeTicketRows = ticketRows.filter(row => row.inUse);
-  const activeTicketAgents = new Set(activeTicketRows.flatMap(row => row.ids.slice(1)));
-  const activeNamed = list.filter(s => s.working && !s.seat && !activeTicketAgents.has(s.id));
+  const activeTicketAgents = new Set(activeTicketRows.flatMap(row => [
+    ...row.ids.slice(1),
+    ...[...row.rowNodes.values()].flatMap(node => [node.id, node.agentId, node.name]),
+  ]));
+  const activeNamed = list.filter(s => s.working && !s.seat
+    && !activeTicketAgents.has(s.id) && !activeTicketAgents.has(s.name));
   const laneMetrics = (radius, rows) => {
     const cell = radius * 2 + 36;
     const maxSeats = Math.max(1, ...rows.map(row => Math.min(4, Math.max(1, row.seatCount))));
@@ -804,7 +808,11 @@ export function circleLayout(list, tickets = [], links = [], { minWidth = SIZE.w
       for (let i = 0; i < rows.length; i += lanesPerRow) h += Math.max(...rows.slice(i, i + lanesPerRow).map(ticketRowHeight)) + 12;
       return h;
     };
-    const activeHeight = radius * 2 + 94 + ticketHeight(rows);
+    const activePerRow = Math.max(1, Math.floor(width / cell));
+    const workingHeight = activeNamed.length
+      ? 32 + 38 + Math.ceil(activeNamed.length / activePerRow) * (radius * 2 + 74) + 12
+      : 0;
+    const activeHeight = radius * 2 + 94 + ticketHeight(rows) + workingHeight;
     return { cell, seatsPerRow, laneWidth, lanesPerRow, ticketRowHeight, ticketHeight, activeHeight };
   };
   let circleR = 34, metrics = laneMetrics(circleR, activeTicketRows);

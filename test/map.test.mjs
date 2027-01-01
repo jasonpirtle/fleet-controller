@@ -414,6 +414,34 @@ test('responsive topology fits ticket lanes and keeps active agents above idle g
   assert.equal(withBelowFold, baseRoomy, 'finished tickets and idle agents below the fold do not constrain radius');
 });
 
+test('working agents without tickets reserve visible height and ticket agents are not duplicated', () => {
+  const ticket = {
+    id: 'tkt_working_layout', state: 'open', workspace: 'work', request: 'Working ticket',
+    hops: [{ agent: 'on_ticket', started: now }],
+  };
+  for (const count of [0, 1, 3, 6]) for (const ticketCount of [0, 1, 2]) {
+    const tickets = Array.from({ length: ticketCount }, (_, i) => ({ ...ticket, id: `${ticket.id}_${i}` }));
+    const agents = [
+      ...tickets.flatMap(t => t.hops.map(hop => ({
+        id: `seat:${t.id}:${hop.agent}`, name: hop.agent, ticket: t.id, seat: true, working: true,
+      }))),
+      ...Array.from({ length: count }, (_, i) => ({
+        id: `free_working_${i}`, name: `free_working_${i}`, working: true, state: 'working',
+      })),
+    ];
+    const L = circleLayout(agents, tickets, [], { minWidth: 912, minHeight: 455 });
+    assert.equal(L.nodes.filter(node => node.id.startsWith('free_working_')).length, count);
+    assert.equal(L.nodes.filter(node => node.name === 'on_ticket').length, ticketCount);
+    assert.ok(L.circleR === 60 || L.circleR === 34 || L.nextRadiusHeight > 455,
+      'working-agent row is included in the radius search');
+    if (L.inUseHeight <= 455) {
+      for (const node of L.nodes.filter(item => item.working)) {
+        assert.ok(node.y + node.radius + 50 <= 455, `${node.name} working label fits in view`);
+      }
+    }
+  }
+});
+
 test('the person is not also an agent, and unknown usage is not zero', () => {
   const list = stations({ agents: [{ agent: HUMAN, roles: [] }, { agent: 'a', roles: [] }] }, now);
   assert.deepEqual(list.map(s => [s.id, s.today]), [['a', null]]);
